@@ -62,7 +62,7 @@
       const data = await resp.json();
       const rawUrl = (data.apiUrl || "").trim().replace(/\/+$/, "");
       if (data.updatedAt) {
-        footerInfo.textContent = `Tunnel aktualisiert: ${new Date(data.updatedAt).toLocaleString("de-DE")}`;
+        footerInfo.textContent = `Status aktualisiert: ${new Date(data.updatedAt).toLocaleString("de-DE")}`;
       }
       return rawUrl;
     } catch {
@@ -95,10 +95,10 @@
       if (info.comfyui_ready) {
         serverOnline = true;
         const qText = info.queue_length > 0 ? ` • Warteschlange: ${info.queue_length}` : "";
-        setStatus("status-online", `GPU Server Online${qText}`);
+        setStatus("status-online", `Server Online${qText}`);
       } else {
         serverOnline = false;
-        setStatus("status-checking", "GPU Server startet noch…");
+        setStatus("status-checking", "Server startet noch…");
       }
     } catch {
       serverOnline = false;
@@ -191,29 +191,54 @@
     checkHealth();
   });
 
+  async function parseJsonSafe(resp) {
+    try {
+      return await resp.json();
+    } catch {
+      return null;
+    }
+  }
+
   async function pollJob(jobId) {
+    let transientErrors = 0;
     while (activeJobId === jobId) {
       try {
         const resp = await fetch(`${apiUrl}/api/jobs/${jobId}`, { cache: "no-store" });
         if (!resp.ok) {
-          throw new Error("Statusabfrage fehlgeschlagen.");
+          const errPayload = await parseJsonSafe(resp);
+          const msg = errPayload?.detail || "Statusabfrage fehlgeschlagen.";
+          if (resp.status >= 500 && transientErrors < 3) {
+            transientErrors += 1;
+            await new Promise((r) => setTimeout(r, 1500));
+            continue;
+          }
+          throw new Error(msg);
         }
-        const job = await resp.json();
+        const job = await parseJsonSafe(resp);
+        if (!job) {
+          if (transientErrors < 3) {
+            transientErrors += 1;
+            await new Promise((r) => setTimeout(r, 1500));
+            continue;
+          }
+          throw new Error("Ungültige Server-Antwort.");
+        }
+        transientErrors = 0;
 
         if (job.status === "queued") {
           progressLabel.textContent = `Warteschlange: Position #${job.position}`;
           progressPercent.textContent = "Wartet";
           progressFill.style.width = "6%";
-          queueMeta.textContent = "Auf der RTX 3080 wird immer 1 Bild gleichzeitig berechnet.";
+          queueMeta.textContent = "Es wird immer 1 Bild gleichzeitig gerendert. Dein Bild ist gleich dran.";
         } else if (job.status === "processing") {
           const pct = Math.max(5, Math.min(99, job.progress || 5));
           progressLabel.textContent =
             job.total_steps > 0 && job.step > 0
-              ? `Wird auf RTX 3080 berechnet… (Schritt ${job.step}/${job.total_steps})`
-              : "Modell lädt & Bild wird auf RTX 3080 berechnet…";
+              ? `Wird gerendert… (Schritt ${job.step}/${job.total_steps})`
+              : "Wird gerendert…";
           progressPercent.textContent = `${pct}%`;
           progressFill.style.width = `${pct}%`;
-          queueMeta.textContent = "Ultra-realistische Bearbeitung läuft…";
+          queueMeta.textContent = "Dein Bild wird gerade gerendert…";
         } else if (job.status === "completed") {
           progressLabel.textContent = "Fertig!";
           progressPercent.textContent = "100%";
@@ -236,11 +261,23 @@
           checkHealth();
           return;
         } else if (job.status === "failed") {
-          throw new Error(job.error || "Unbekannter Fehler bei der Generierung.");
+          const err = new Error(job.error || "Bei der Bildverarbeitung ist ein Fehler aufgetreten.");
+          err.fatal = true;
+          throw err;
         }
       } catch (err) {
-        setError(err.message || "Verbindung zum GPU-Server unterbrochen.");
+        if (!err.fatal && transientErrors < 3 && err instanceof TypeError) {
+          transientErrors += 1;
+          await new Promise((r) => setTimeout(r, 1500));
+          continue;
+        }
+        setError(err.message || "Verbindung zum Server unterbrochen. Bitte versuche es erneut.");
         progressState.classList.add("hidden");
+        if (!resultObjectUrl) {
+          idleState.classList.remove("hidden");
+        } else {
+          resultState.classList.remove("hidden");
+        }
         activeJobId = null;
         updateSubmitState();
         return;
@@ -266,7 +303,7 @@
     progressLabel.textContent = "Bild wird hochgeladen…";
     progressPercent.textContent = "0%";
     progressFill.style.width = "3%";
-    queueMeta.textContent = "Übertrage Bild verschlüsselt an deinen GPU-Server…";
+    queueMeta.textContent = "Bild wird hochgeladen…";
 
     try {
       submitBtn.disabled = true;
@@ -274,16 +311,23 @@
         method: "POST",
         body: formData,
       });
-      const payload = await resp.json();
+      const payload = await parseJsonSafe(resp);
       if (!resp.ok) {
-        throw new Error(payload.detail || "Upload fehlgeschlagen.");
+        throw new Error(payload?.detail || "Server-Antwort ungültig. Bitte versuche es erneut.");
+      }
+      if (!payload?.job_id) {
+        throw new Error("Ungültige Server-Antwort beim Hochladen.");
       }
       activeJobId = payload.job_id;
       pollJob(activeJobId);
     } catch (err) {
       setError(err.message || "Server nicht erreichbar.");
       progressState.classList.add("hidden");
-      idleState.classList.remove("hidden");
+      if (!resultObjectUrl) {
+        idleState.classList.remove("hidden");
+      } else {
+        resultState.classList.remove("hidden");
+      }
       activeJobId = null;
       updateSubmitState();
     }
