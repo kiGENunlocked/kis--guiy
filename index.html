@@ -1,0 +1,141 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>KI Bild-Studio • FLUX.1 Kontext</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="bg-glow" aria-hidden="true"></div>
+  <main class="container">
+    <header class="topbar">
+      <div class="brand">
+        <div class="logo-badge">AI</div>
+        <div>
+          <h1>KI Bild-Studio</h1>
+          <p class="subtitle">Ultra-realistische Bildbearbeitung via FLUX.1 Kontext</p>
+        </div>
+      </div>
+
+      <div class="status-group">
+        <div id="serverBadge" class="status-pill status-checking" role="status" aria-live="polite">
+          <span class="dot"></span>
+          <span id="serverStatusText">Prüfe Server-Status…</span>
+        </div>
+        <button id="refreshStatusBtn" class="icon-btn" type="button" title="Status neu prüfen" aria-label="Status neu prüfen">
+          ↻
+        </button>
+      </div>
+    </header>
+
+    <section class="workspace-grid">
+      <!-- Left: Input Controls -->
+      <article class="card">
+        <h2 class="card-title">1. Bild &amp; Anweisung</h2>
+
+        <div id="dropZone" class="drop-zone" tabindex="0" role="button" aria-label="Bild hochladen">
+          <input id="fileInput" type="file" accept="image/png,image/jpeg,image/webp" hidden />
+          <div id="dropPlaceholder" class="drop-placeholder">
+            <div class="upload-icon">⬆</div>
+            <p class="drop-title">Bild hierher ziehen oder klicken</p>
+            <p class="drop-hint">PNG, JPG oder WebP • max. 15 MB</p>
+          </div>
+          <div id="previewWrapper" class="preview-wrapper hidden">
+            <img id="previewImage" alt="Vorschau des hochgeladenen Bildes" />
+            <button id="changeImageBtn" class="secondary-btn small-btn" type="button">Anderes Bild wählen</button>
+          </div>
+        </div>
+
+        <label class="field-label" for="promptInput">Was soll am Bild geändert werden?</label>
+        <textarea
+          id="promptInput"
+          rows="4"
+          maxlength="1000"
+          placeholder="Beispiel: Ändere die Jacke zu einer schwarzen Lederjacke und setze den Hintergrund auf einen Sonnenuntergang am Meer, Gesicht unverändert lassen."
+        ></textarea>
+
+        <div class="chips" aria-label="Beispiel-Befehle">
+          <button type="button" class="chip" data-prompt="Change the outfit to a tailored black leather jacket while keeping the face and pose identical">Lederjacke</button>
+          <button type="button" class="chip" data-prompt="Replace the background with a sunlit tropical beach at golden hour, natural lighting on the subject">Strand-Hintergrund</button>
+          <button type="button" class="chip" data-prompt="Change the lighting to warm cinematic studio lighting with soft shadows, keep everything else identical">Studio-Licht</button>
+          <button type="button" class="chip" data-prompt="Remove all background people and clutter, keep the main person completely unchanged">Hintergrund aufräumen</button>
+        </div>
+
+        <div class="sliders">
+          <div class="slider-row">
+            <div class="slider-head">
+              <label for="stepsRange">Qualität (Schritte)</label>
+              <span id="stepsValue" class="value-tag">20</span>
+            </div>
+            <input id="stepsRange" type="range" min="12" max="28" step="1" value="20" />
+            <p class="slider-hint">Höher = feinere Details, längere Rechenzeit</p>
+          </div>
+
+          <div class="slider-row">
+            <div class="slider-head">
+              <label for="guidanceRange">Bearbeitungsstärke (Guidance)</label>
+              <span id="guidanceValue" class="value-tag">2.5</span>
+            </div>
+            <input id="guidanceRange" type="range" min="1.5" max="4.5" step="0.1" value="2.5" />
+            <p class="slider-hint">Niedriger = sanfter, höher = striktere Umsetzung</p>
+          </div>
+        </div>
+
+        <button id="submitBtn" class="primary-btn" type="button" disabled>
+          Bild bearbeiten
+        </button>
+
+        <p id="errorBox" class="error-box hidden" role="alert"></p>
+      </article>
+
+      <!-- Right: Queue, Progress & Result -->
+      <article class="card result-card">
+        <h2 class="card-title">2. Fortschritt &amp; Ergebnis</h2>
+
+        <div id="idleState" class="empty-state">
+          <div class="empty-icon">✨</div>
+          <p>Lade links ein Foto hoch und beschreibe deine gewünschte Änderung.</p>
+          <p class="empty-sub">Alle Berechnungen laufen direkt auf der lokalen RTX 3080 – ganz ohne Login.</p>
+        </div>
+
+        <div id="progressState" class="progress-panel hidden">
+          <div class="progress-header">
+            <span id="progressLabel" class="progress-title">Wird vorbereitet…</span>
+            <span id="progressPercent" class="value-tag">0%</span>
+          </div>
+          <div class="progress-track">
+            <div id="progressFill" class="progress-fill"></div>
+          </div>
+          <p id="queueMeta" class="queue-meta">Bitte Fenster geöffnet lassen.</p>
+        </div>
+
+        <div id="resultState" class="result-panel hidden">
+          <div class="compare-grid">
+            <figure class="compare-item">
+              <figcaption>Vorher</figcaption>
+              <img id="beforeImage" alt="Originalbild" />
+            </figure>
+            <figure class="compare-item">
+              <figcaption>Nachher (KI)</figcaption>
+              <img id="afterImage" alt="Bearbeitetes Bild" />
+            </figure>
+          </div>
+
+          <div class="result-actions">
+            <a id="downloadBtn" class="primary-btn download-link" download="bearbeitet.png" href="#">
+              Fertiges Bild herunterladen
+            </a>
+          </div>
+        </div>
+      </article>
+    </section>
+
+    <footer class="footer">
+      <span id="footerInfo">Verbindung wird über verschlüsselten Tunnel hergestellt.</span>
+    </footer>
+  </main>
+
+  <script src="app.js"></script>
+</body>
+</html>
