@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>KI Bild-Studio • FLUX.1 Kontext</title>
+  <title>KI Bild-Studio • Qwen-Image-Edit</title>
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
@@ -14,7 +14,7 @@
         <div class="logo-badge">AI</div>
         <div>
           <h1>KI Bild-Studio</h1>
-          <p class="subtitle">Ultra-realistische Bildbearbeitung via FLUX.1 Kontext</p>
+          <p class="subtitle">Ultra-realistische Bildbearbeitung via Qwen-Image-Edit</p>
         </div>
       </div>
 
@@ -66,18 +66,18 @@
           <div class="slider-row">
             <div class="slider-head">
               <label for="stepsRange">Qualität (Schritte)</label>
-              <span id="stepsValue" class="value-tag">20</span>
+              <span id="stepsValue" class="value-tag">8</span>
             </div>
-            <input id="stepsRange" type="range" min="12" max="28" step="1" value="20" />
+            <input id="stepsRange" type="range" min="4" max="16" step="1" value="8" />
             <p class="slider-hint">Höher = feinere Details, längere Rechenzeit</p>
           </div>
 
           <div class="slider-row">
             <div class="slider-head">
               <label for="guidanceRange">Bearbeitungsstärke (Guidance)</label>
-              <span id="guidanceValue" class="value-tag">2.5</span>
+              <span id="guidanceValue" class="value-tag">1.0</span>
             </div>
-            <input id="guidanceRange" type="range" min="1.5" max="4.5" step="0.1" value="2.5" />
+            <input id="guidanceRange" type="range" min="1.0" max="2.5" step="0.1" value="1.0" />
             <p class="slider-hint">Niedriger = sanfter, höher = striktere Umsetzung</p>
           </div>
         </div>
