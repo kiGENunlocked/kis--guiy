@@ -1,12 +1,19 @@
 (() => {
   const MAX_BYTES = 15 * 1024 * 1024;
+  const MAX_ACTIVE_JOBS = 2;
+  const MAX_COMPLETED_RESULTS = 4;
+
   let apiUrl = "";
   let serverOnline = false;
   let chatReady = false;
   let selectedFile = null;
   let previewObjectUrl = null;
-  let resultObjectUrl = null;
-  let activeJobId = null;
+  let isUploading = false;
+  let jobSeq = 0;
+  let activeJobs = [];
+  let completedResults = [];
+  let selectedResultId = null;
+
   let chatHistory = [];
   let chatStreaming = false;
 
@@ -19,7 +26,9 @@
   const chatPromoPopup = document.getElementById("chatPromoPopup");
   const dismissPromoBtn = document.getElementById("dismissPromoBtn");
   const openChatPromoBtn = document.getElementById("openChatPromoBtn");
+
   const chatModal = document.getElementById("chatModal");
+  const chatDialog = document.getElementById("chatDialog");
   const closeChatBtn = document.getElementById("closeChatBtn");
   const clearChatBtn = document.getElementById("clearChatBtn");
   const chatModePill = document.getElementById("chatModePill");
@@ -45,11 +54,10 @@
   const errorBox = document.getElementById("errorBox");
   const idleState = document.getElementById("idleState");
   const progressState = document.getElementById("progressState");
-  const progressLabel = document.getElementById("progressLabel");
-  const progressPercent = document.getElementById("progressPercent");
-  const progressFill = document.getElementById("progressFill");
+  const queueList = document.getElementById("queueList");
   const queueMeta = document.getElementById("queueMeta");
   const resultState = document.getElementById("resultState");
+  const resultTabs = document.getElementById("resultTabs");
   const beforeImage = document.getElementById("beforeImage");
   const afterImage = document.getElementById("afterImage");
   const downloadBtn = document.getElementById("downloadBtn");
@@ -76,7 +84,22 @@
   }
 
   function updateSubmitState() {
-    const ready = serverOnline && Boolean(selectedFile) && promptInput.value.trim().length > 0 && !activeJobId;
+    if (isUploading) {
+      submitBtn.textContent = "Wird eingereiht…";
+    } else if (activeJobs.length === 0) {
+      submitBtn.textContent = "Bild bearbeiten";
+    } else if (activeJobs.length === 1) {
+      submitBtn.textContent = "2. Bild in Warteschlange einreihen (1/2)";
+    } else {
+      submitBtn.textContent = "Warteschlange voll (2/2) – bitte warten";
+    }
+
+    const ready =
+      serverOnline &&
+      Boolean(selectedFile) &&
+      promptInput.value.trim().length > 0 &&
+      activeJobs.length < MAX_ACTIVE_JOBS &&
+      !isUploading;
     submitBtn.disabled = !ready;
   }
 
@@ -177,6 +200,145 @@
     updateChatSendState();
   }
 
+  function renderPanelVisibility() {
+    if (activeJobs.length > 0) {
+      progressState.classList.remove("hidden");
+    } else {
+      progressState.classList.add("hidden");
+    }
+
+    if (completedResults.length > 0) {
+      resultState.classList.remove("hidden");
+    } else {
+      resultState.classList.add("hidden");
+    }
+
+    if (activeJobs.length === 0 && completedResults.length === 0) {
+      idleState.classList.remove("hidden");
+    } else {
+      idleState.classList.add("hidden");
+    }
+  }
+
+  function renderQueue() {
+    queueList.innerHTML = "";
+    for (const item of activeJobs) {
+      const card = document.createElement("div");
+      card.className = "queue-job-item";
+
+      const head = document.createElement("div");
+      head.className = "queue-job-head";
+
+      const title = document.createElement("span");
+      title.className = "progress-title";
+      title.textContent = `Bild #${item.seq} – ${item.label}`;
+
+      const tag = document.createElement("span");
+      tag.className = "value-tag";
+      tag.textContent = item.tagText;
+
+      head.appendChild(title);
+      head.appendChild(tag);
+
+      const promptLine = document.createElement("p");
+      promptLine.className = "queue-job-prompt";
+      promptLine.textContent = item.prompt;
+
+      const track = document.createElement("div");
+      track.className = "progress-track";
+      const fill = document.createElement("div");
+      fill.className = "progress-fill";
+      fill.style.width = `${item.percent}%`;
+      track.appendChild(fill);
+
+      card.appendChild(head);
+      card.appendChild(promptLine);
+      card.appendChild(track);
+      queueList.appendChild(card);
+    }
+
+    if (activeJobs.length >= 2) {
+      queueMeta.textContent = "Beide Plätze belegt (2/2). Es wird immer 1 Bild nach dem anderen gerendert.";
+    } else {
+      queueMeta.textContent = "Du kannst noch ein 2. Bild direkt in die Warteschlange legen.";
+    }
+    renderPanelVisibility();
+  }
+
+  function renderResults() {
+    if (completedResults.length === 0) {
+      resultTabs.classList.add("hidden");
+      resultTabs.innerHTML = "";
+      renderPanelVisibility();
+      return;
+    }
+
+    let current = completedResults.find((r) => r.jobId === selectedResultId);
+    if (!current) {
+      current = completedResults[completedResults.length - 1];
+      selectedResultId = current.jobId;
+    }
+
+    beforeImage.src = current.beforeUrl;
+    afterImage.src = current.afterUrl;
+    downloadBtn.href = current.afterUrl;
+    downloadBtn.download = `ki_bearbeitet_${current.jobId.slice(0, 8)}.png`;
+
+    resultTabs.innerHTML = "";
+    if (completedResults.length > 1) {
+      for (const res of completedResults) {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.role = "tab";
+        const isActive = res.jobId === selectedResultId;
+        btn.className = `result-tab${isActive ? " active" : ""}`;
+        btn.setAttribute("aria-selected", isActive ? "true" : "false");
+        btn.textContent = `Bild #${res.seq}`;
+        btn.addEventListener("click", () => {
+          selectedResultId = res.jobId;
+          renderResults();
+        });
+        resultTabs.appendChild(btn);
+      }
+      resultTabs.classList.remove("hidden");
+    } else {
+      resultTabs.classList.add("hidden");
+    }
+
+    renderPanelVisibility();
+  }
+
+  function addCompletedResult(entry, afterUrl) {
+    completedResults.push({
+      jobId: entry.jobId,
+      seq: entry.seq,
+      beforeUrl: entry.beforeUrl,
+      afterUrl,
+    });
+    selectedResultId = entry.jobId;
+
+    while (completedResults.length > MAX_COMPLETED_RESULTS) {
+      const removed = completedResults.shift();
+      if (removed) {
+        URL.revokeObjectURL(removed.beforeUrl);
+        URL.revokeObjectURL(removed.afterUrl);
+      }
+    }
+    renderResults();
+  }
+
+  function removeActiveJob(jobId, revokeBeforeUrl) {
+    const idx = activeJobs.findIndex((item) => item.jobId === jobId);
+    if (idx !== -1) {
+      const [removed] = activeJobs.splice(idx, 1);
+      if (revokeBeforeUrl && removed?.beforeUrl) {
+        URL.revokeObjectURL(removed.beforeUrl);
+      }
+    }
+    renderQueue();
+    updateSubmitState();
+  }
+
   function handleFile(file) {
     setError("");
     if (!file) return;
@@ -193,7 +355,6 @@
     if (previewObjectUrl) URL.revokeObjectURL(previewObjectUrl);
     previewObjectUrl = URL.createObjectURL(file);
     previewImage.src = previewObjectUrl;
-    beforeImage.src = previewObjectUrl;
 
     dropPlaceholder.classList.add("hidden");
     previewWrapper.classList.remove("hidden");
@@ -269,11 +430,11 @@
     }
   }
 
-  async function pollJob(jobId) {
+  async function pollJob(entry) {
     let transientErrors = 0;
-    while (activeJobId === jobId) {
+    while (activeJobs.some((j) => j.jobId === entry.jobId)) {
       try {
-        const resp = await fetch(`${apiUrl}/api/jobs/${jobId}`, { cache: "no-store" });
+        const resp = await fetch(`${apiUrl}/api/jobs/${entry.jobId}`, { cache: "no-store" });
         if (!resp.ok) {
           const errPayload = await parseJsonSafe(resp);
           const msg = errPayload?.detail || "Statusabfrage fehlgeschlagen.";
@@ -296,38 +457,32 @@
         transientErrors = 0;
 
         if (job.status === "queued") {
-          progressLabel.textContent = `Warteschlange: Position #${job.position}`;
-          progressPercent.textContent = "Wartet";
-          progressFill.style.width = "6%";
-          queueMeta.textContent = "Es wird immer 1 Bild gleichzeitig gerendert. Dein Bild ist gleich dran.";
+          entry.label = `Warteschlange (#${job.position})`;
+          entry.tagText = "Wartet";
+          entry.percent = 6;
+          renderQueue();
         } else if (job.status === "processing") {
           const pct = Math.max(3, Math.min(99, job.progress || 3));
-          progressLabel.textContent =
+          entry.label =
             job.total_steps > 0 && job.step > 0
-              ? `Wird gerendert… (Schritt ${job.step}/${job.total_steps})`
+              ? `Wird gerendert… (${job.step}/${job.total_steps})`
               : job.stage || "Wird gerendert…";
-          progressPercent.textContent = `${pct}%`;
-          progressFill.style.width = `${pct}%`;
-          queueMeta.textContent = "Dein Bild wird gerade gerendert…";
+          entry.tagText = `${pct}%`;
+          entry.percent = pct;
+          renderQueue();
         } else if (job.status === "completed") {
-          progressLabel.textContent = "Fertig!";
-          progressPercent.textContent = "100%";
-          progressFill.style.width = "100%";
+          entry.label = "Fertig!";
+          entry.tagText = "100%";
+          entry.percent = 100;
+          renderQueue();
 
           const imgResp = await fetch(`${apiUrl}${job.result_url}`);
           if (!imgResp.ok) throw new Error("Ergebnisbild konnte nicht geladen werden.");
           const blob = await imgResp.blob();
-          if (resultObjectUrl) URL.revokeObjectURL(resultObjectUrl);
-          resultObjectUrl = URL.createObjectURL(blob);
+          const afterUrl = URL.createObjectURL(blob);
 
-          afterImage.src = resultObjectUrl;
-          downloadBtn.href = resultObjectUrl;
-          downloadBtn.download = `ki_bearbeitet_${jobId.slice(0, 8)}.png`;
-
-          progressState.classList.add("hidden");
-          resultState.classList.remove("hidden");
-          activeJobId = null;
-          updateSubmitState();
+          removeActiveJob(entry.jobId, false);
+          addCompletedResult(entry, afterUrl);
           checkHealth();
           return;
         } else if (job.status === "failed") {
@@ -342,14 +497,8 @@
           continue;
         }
         setError(err.message || "Verbindung zum Server unterbrochen. Bitte versuche es erneut.");
-        progressState.classList.add("hidden");
-        if (!resultObjectUrl) {
-          idleState.classList.remove("hidden");
-        } else {
-          resultState.classList.remove("hidden");
-        }
-        activeJobId = null;
-        updateSubmitState();
+        removeActiveJob(entry.jobId, true);
+        renderPanelVisibility();
         return;
       }
 
@@ -358,25 +507,21 @@
   }
 
   submitBtn.addEventListener("click", async () => {
-    if (!selectedFile || !apiUrl || !serverOnline || activeJobId) return;
+    if (!selectedFile || !apiUrl || !serverOnline || isUploading || activeJobs.length >= MAX_ACTIVE_JOBS) return;
     setError("");
 
+    const promptText = promptInput.value.trim();
+    const beforeSnapshotUrl = URL.createObjectURL(selectedFile);
     const formData = new FormData();
     formData.append("image", selectedFile);
-    formData.append("prompt", promptInput.value.trim());
+    formData.append("prompt", promptText);
     formData.append("steps", stepsRange.value);
     formData.append("guidance", guidanceRange.value);
 
-    idleState.classList.add("hidden");
-    resultState.classList.add("hidden");
-    progressState.classList.remove("hidden");
-    progressLabel.textContent = "Bild wird hochgeladen…";
-    progressPercent.textContent = "0%";
-    progressFill.style.width = "3%";
-    queueMeta.textContent = "Bild wird hochgeladen…";
+    isUploading = true;
+    updateSubmitState();
 
     try {
-      submitBtn.disabled = true;
       const resp = await fetch(`${apiUrl}/api/edit`, {
         method: "POST",
         body: formData,
@@ -388,31 +533,73 @@
       if (!payload?.job_id) {
         throw new Error("Ungültige Server-Antwort beim Hochladen.");
       }
-      activeJobId = payload.job_id;
-      pollJob(activeJobId);
+
+      jobSeq += 1;
+      const entry = {
+        jobId: payload.job_id,
+        seq: jobSeq,
+        prompt: promptText,
+        beforeUrl: beforeSnapshotUrl,
+        label: payload.position > 1 ? `Warteschlange (#${payload.position})` : "Wird vorbereitet…",
+        tagText: payload.position > 1 ? "Wartet" : "3%",
+        percent: payload.position > 1 ? 6 : 3,
+      };
+      activeJobs.push(entry);
+      isUploading = false;
+      renderQueue();
+      updateSubmitState();
+      checkHealth();
+      pollJob(entry);
     } catch (err) {
+      URL.revokeObjectURL(beforeSnapshotUrl);
+      isUploading = false;
       setError(err.message || "Server nicht erreichbar.");
-      progressState.classList.add("hidden");
-      if (!resultObjectUrl) {
-        idleState.classList.remove("hidden");
-      } else {
-        resultState.classList.remove("hidden");
-      }
-      activeJobId = null;
+      renderPanelVisibility();
       updateSubmitState();
     }
   });
 
-  /* === Temporary Chat Modal === */
+  /* === Temporary Chat Modal (Mobile + Desktop) === */
+  function isCoarsePointer() {
+    return window.matchMedia && window.matchMedia("(pointer: coarse)").matches;
+  }
+
+  function syncViewportHeight() {
+    if (!chatDialog) return;
+    if (chatModal.classList.contains("hidden") || window.innerWidth > 720 || !window.visualViewport) {
+      chatDialog.style.height = "";
+      chatDialog.style.maxHeight = "";
+      return;
+    }
+    const vh = Math.round(window.visualViewport.height);
+    chatDialog.style.height = `${vh}px`;
+    chatDialog.style.maxHeight = `${vh}px`;
+    chatMessages.scrollTop = chatMessages.scrollHeight;
+  }
+
+  function autoResizeChatInput() {
+    chatInput.style.height = "auto";
+    chatInput.style.height = `${Math.min(chatInput.scrollHeight, 120)}px`;
+  }
+
   function openChatModal() {
     chatPromoPopup.classList.add("hidden");
     chatModal.classList.remove("hidden");
+    document.body.classList.add("modal-open");
+    syncViewportHeight();
     checkHealth();
-    chatInput.focus();
+    if (!isCoarsePointer()) {
+      chatInput.focus();
+    }
   }
 
   function closeChatModal() {
     chatModal.classList.add("hidden");
+    document.body.classList.remove("modal-open");
+    if (chatDialog) {
+      chatDialog.style.height = "";
+      chatDialog.style.maxHeight = "";
+    }
   }
 
   function appendBubble(role, text) {
@@ -425,6 +612,12 @@
     chatMessages.scrollTop = chatMessages.scrollHeight;
     return div;
   }
+
+  if (window.visualViewport) {
+    window.visualViewport.addEventListener("resize", syncViewportHeight);
+    window.visualViewport.addEventListener("scroll", syncViewportHeight);
+  }
+  window.addEventListener("resize", syncViewportHeight);
 
   openChatTopBtn.addEventListener("click", openChatModal);
   openChatPromoBtn.addEventListener("click", openChatModal);
@@ -453,9 +646,13 @@
     `;
   });
 
-  chatInput.addEventListener("input", updateChatSendState);
+  chatInput.addEventListener("input", () => {
+    autoResizeChatInput();
+    updateChatSendState();
+  });
+
   chatInput.addEventListener("keydown", (e) => {
-    if (e.key === "Enter" && !e.shiftKey) {
+    if (e.key === "Enter" && !e.shiftKey && !isCoarsePointer()) {
       e.preventDefault();
       if (!sendChatBtn.disabled) sendChatMessage();
     }
@@ -468,6 +665,7 @@
 
     setChatError("");
     chatInput.value = "";
+    autoResizeChatInput();
     chatHistory.push({ role: "user", content: text });
     appendBubble("user", text);
 
@@ -535,6 +733,7 @@
     }
   }
 
+  updateSubmitState();
   checkHealth();
   setInterval(checkHealth, 15000);
 })();

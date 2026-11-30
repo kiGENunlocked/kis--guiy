@@ -76,10 +76,10 @@
           <div class="slider-row">
             <div class="slider-head">
               <label for="stepsRange">Qualität (Schritte)</label>
-              <span id="stepsValue" class="value-tag">8</span>
+              <span id="stepsValue" class="value-tag">4</span>
             </div>
-            <input id="stepsRange" type="range" min="4" max="16" step="1" value="8" />
-            <p class="slider-hint">Höher = feinere Details, längere Rechenzeit</p>
+            <input id="stepsRange" type="range" min="3" max="12" step="1" value="4" />
+            <p class="slider-hint">4 = rasend schnell (Empfohlen), höher = mehr Details</p>
           </div>
 
           <div class="slider-row">
@@ -110,17 +110,12 @@
         </div>
 
         <div id="progressState" class="progress-panel hidden">
-          <div class="progress-header">
-            <span id="progressLabel" class="progress-title">Wird vorbereitet…</span>
-            <span id="progressPercent" class="value-tag">0%</span>
-          </div>
-          <div class="progress-track">
-            <div id="progressFill" class="progress-fill"></div>
-          </div>
-          <p id="queueMeta" class="queue-meta">Bitte Fenster geöffnet lassen.</p>
+          <div id="queueList" class="queue-list"></div>
+          <p id="queueMeta" class="queue-meta">Bitte Fenster geöffnet lassen. Bis zu 2 Bilder können gleichzeitig eingereiht werden.</p>
         </div>
 
         <div id="resultState" class="result-panel hidden">
+          <div id="resultTabs" class="result-tabs hidden" role="tablist" aria-label="Fertige Ergebnisse"></div>
           <div class="compare-grid">
             <figure class="compare-item">
               <figcaption>Vorher</figcaption>
@@ -159,19 +154,24 @@
 
   <!-- Temporary Chat Modal -->
   <div id="chatModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="chatModalTitle">
-    <div class="chat-modal">
+    <div id="chatDialog" class="chat-modal">
       <header class="chat-modal-header">
-        <div class="chat-title-wrap">
-          <span class="new-badge">NEU!</span>
-          <h2 id="chatModalTitle">KI-Chat (Temporär)</h2>
+        <div class="chat-header-top">
+          <div class="chat-title-wrap">
+            <span class="new-badge">NEU!</span>
+            <h2 id="chatModalTitle">KI-Chat</h2>
+          </div>
+
+          <div class="chat-header-actions">
+            <button id="clearChatBtn" class="secondary-btn small-btn" type="button">Leeren</button>
+            <button id="closeChatBtn" class="icon-btn small-icon-btn" type="button" aria-label="Chat schließen">✕</button>
+          </div>
         </div>
 
-        <div class="chat-meta-pills">
+        <div class="chat-status-strip" aria-label="Chat-Status und Auslastung">
           <span id="chatModePill" class="load-pill">Lädt…</span>
           <span id="chatRamPill" class="load-pill">RAM: --%</span>
           <span id="chatVramPill" class="load-pill">Render-Speicher: --%</span>
-          <button id="clearChatBtn" class="secondary-btn small-btn" type="button">Leeren</button>
-          <button id="closeChatBtn" class="icon-btn small-icon-btn" type="button" aria-label="Chat schließen">✕</button>
         </div>
       </header>
 
@@ -187,11 +187,14 @@
       <div class="chat-composer">
         <textarea
           id="chatInput"
-          rows="2"
+          rows="1"
           maxlength="4000"
-          placeholder="Nachricht eingeben… (Enter = Senden, Shift+Enter = Neue Zeile)"
+          placeholder="Nachricht schreiben…"
         ></textarea>
-        <button id="sendChatBtn" class="primary-btn chat-send-btn" type="button">Senden</button>
+        <button id="sendChatBtn" class="primary-btn chat-send-btn" type="button" aria-label="Senden">
+          <span class="send-label">Senden</span>
+          <span class="send-icon" aria-hidden="true">➤</span>
+        </button>
       </div>
     </div>
   </div>
