@@ -2,14 +2,34 @@
   const MAX_BYTES = 15 * 1024 * 1024;
   let apiUrl = "";
   let serverOnline = false;
+  let chatReady = false;
   let selectedFile = null;
   let previewObjectUrl = null;
   let resultObjectUrl = null;
   let activeJobId = null;
+  let chatHistory = [];
+  let chatStreaming = false;
 
   const serverBadge = document.getElementById("serverBadge");
   const serverStatusText = document.getElementById("serverStatusText");
   const refreshStatusBtn = document.getElementById("refreshStatusBtn");
+  const ramLoadPill = document.getElementById("ramLoadPill");
+  const vramLoadPill = document.getElementById("vramLoadPill");
+  const openChatTopBtn = document.getElementById("openChatTopBtn");
+  const chatPromoPopup = document.getElementById("chatPromoPopup");
+  const dismissPromoBtn = document.getElementById("dismissPromoBtn");
+  const openChatPromoBtn = document.getElementById("openChatPromoBtn");
+  const chatModal = document.getElementById("chatModal");
+  const closeChatBtn = document.getElementById("closeChatBtn");
+  const clearChatBtn = document.getElementById("clearChatBtn");
+  const chatModePill = document.getElementById("chatModePill");
+  const chatRamPill = document.getElementById("chatRamPill");
+  const chatVramPill = document.getElementById("chatVramPill");
+  const chatMessages = document.getElementById("chatMessages");
+  const chatErrorBox = document.getElementById("chatErrorBox");
+  const chatInput = document.getElementById("chatInput");
+  const sendChatBtn = document.getElementById("sendChatBtn");
+
   const dropZone = document.getElementById("dropZone");
   const fileInput = document.getElementById("fileInput");
   const dropPlaceholder = document.getElementById("dropPlaceholder");
@@ -45,14 +65,55 @@
     errorBox.classList.remove("hidden");
   }
 
+  function setChatError(message) {
+    if (!message) {
+      chatErrorBox.classList.add("hidden");
+      chatErrorBox.textContent = "";
+      return;
+    }
+    chatErrorBox.textContent = message;
+    chatErrorBox.classList.remove("hidden");
+  }
+
   function updateSubmitState() {
     const ready = serverOnline && Boolean(selectedFile) && promptInput.value.trim().length > 0 && !activeJobId;
     submitBtn.disabled = !ready;
   }
 
+  function updateChatSendState() {
+    const ready = Boolean(apiUrl) && !chatStreaming && chatInput.value.trim().length > 0;
+    sendChatBtn.disabled = !ready;
+  }
+
   function setStatus(mode, text) {
     serverBadge.className = `status-pill ${mode}`;
     serverStatusText.textContent = text;
+  }
+
+  function updateLoadDisplay(info) {
+    if (!info) {
+      ramLoadPill.textContent = "RAM: --%";
+      vramLoadPill.textContent = "Render-Speicher: --%";
+      chatRamPill.textContent = "RAM: --%";
+      chatVramPill.textContent = "Render-Speicher: --%";
+      chatModePill.textContent = "Offline";
+      return;
+    }
+    const ramText = typeof info.ram_percent === "number" ? `RAM: ${info.ram_percent}%` : "RAM: --%";
+    const vramText =
+      typeof info.vram_percent === "number" ? `Render-Speicher: ${info.vram_percent}%` : "Render-Speicher: --%";
+    ramLoadPill.textContent = ramText;
+    vramLoadPill.textContent = vramText;
+    chatRamPill.textContent = ramText;
+    chatVramPill.textContent = vramText;
+
+    if (!info.chat_ready) {
+      chatModePill.textContent = "Chat startet…";
+    } else if (info.chat_mode === "ram") {
+      chatModePill.textContent = "RAM-Ausweichmodus";
+    } else {
+      chatModePill.textContent = "Schnellmodus";
+    }
   }
 
   async function loadServerConfig() {
@@ -77,8 +138,11 @@
     }
     if (!apiUrl) {
       serverOnline = false;
+      chatReady = false;
       setStatus("status-offline", "Server aktuell Offline");
+      updateLoadDisplay(null);
       updateSubmitState();
+      updateChatSendState();
       return;
     }
 
@@ -92,6 +156,9 @@
       clearTimeout(timer);
       if (!resp.ok) throw new Error("Healthcheck failed");
       const info = await resp.json();
+      chatReady = Boolean(info.chat_ready);
+      updateLoadDisplay(info);
+
       if (info.comfyui_ready) {
         serverOnline = true;
         const qText = info.queue_length > 0 ? ` • Warteschlange: ${info.queue_length}` : "";
@@ -102,9 +169,12 @@
       }
     } catch {
       serverOnline = false;
+      chatReady = false;
       setStatus("status-offline", "Server aktuell Offline");
+      updateLoadDisplay(null);
     }
     updateSubmitState();
+    updateChatSendState();
   }
 
   function handleFile(file) {
@@ -332,6 +402,138 @@
       updateSubmitState();
     }
   });
+
+  /* === Temporary Chat Modal === */
+  function openChatModal() {
+    chatPromoPopup.classList.add("hidden");
+    chatModal.classList.remove("hidden");
+    checkHealth();
+    chatInput.focus();
+  }
+
+  function closeChatModal() {
+    chatModal.classList.add("hidden");
+  }
+
+  function appendBubble(role, text) {
+    const welcome = chatMessages.querySelector(".chat-welcome");
+    if (welcome) welcome.remove();
+    const div = document.createElement("div");
+    div.className = `chat-bubble ${role}`;
+    div.textContent = text;
+    chatMessages.appendChild(div);
+    chatMessages.scrollTop = chatMessages.scrollHeight;
+    return div;
+  }
+
+  openChatTopBtn.addEventListener("click", openChatModal);
+  openChatPromoBtn.addEventListener("click", openChatModal);
+  dismissPromoBtn.addEventListener("click", () => {
+    chatPromoPopup.classList.add("hidden");
+  });
+  closeChatBtn.addEventListener("click", closeChatModal);
+  chatModal.addEventListener("click", (e) => {
+    if (e.target === chatModal) closeChatModal();
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && !chatModal.classList.contains("hidden")) {
+      closeChatModal();
+    }
+  });
+
+  clearChatBtn.addEventListener("click", () => {
+    if (chatStreaming) return;
+    chatHistory = [];
+    setChatError("");
+    chatMessages.innerHTML = `
+      <div class="chat-welcome">
+        <p><strong>Temporärer Chat geleert.</strong></p>
+        <p>Deine Nachrichten bleiben nur in diesem Browser-Tab und werden nirgendwo gespeichert.</p>
+      </div>
+    `;
+  });
+
+  chatInput.addEventListener("input", updateChatSendState);
+  chatInput.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && !e.shiftKey) {
+      e.preventDefault();
+      if (!sendChatBtn.disabled) sendChatMessage();
+    }
+  });
+  sendChatBtn.addEventListener("click", sendChatMessage);
+
+  async function sendChatMessage() {
+    const text = chatInput.value.trim();
+    if (!text || !apiUrl || chatStreaming) return;
+
+    setChatError("");
+    chatInput.value = "";
+    chatHistory.push({ role: "user", content: text });
+    appendBubble("user", text);
+
+    const assistantBubble = appendBubble("assistant", "…");
+    let assistantText = "";
+    chatStreaming = true;
+    updateChatSendState();
+
+    try {
+      const resp = await fetch(`${apiUrl}/api/chat`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ messages: chatHistory, temperature: 0.7 }),
+      });
+      if (!resp.ok || !resp.body) {
+        const errPayload = await parseJsonSafe(resp);
+        throw new Error(errPayload?.detail || "Chat-Server momentan nicht erreichbar.");
+      }
+
+      const reader = resp.body.getReader();
+      const decoder = new TextDecoder("utf-8");
+      let sseBuffer = "";
+
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        sseBuffer += decoder.decode(value, { stream: true });
+        const lines = sseBuffer.split("\n");
+        sseBuffer = lines.pop() || "";
+
+        for (const rawLine of lines) {
+          const line = rawLine.trim();
+          if (!line.startsWith("data:")) continue;
+          const payloadStr = line.slice(5).trim();
+          if (payloadStr === "[DONE]") continue;
+          try {
+            const evt = JSON.parse(payloadStr);
+            if (evt.error) throw new Error(evt.error);
+            if (evt.delta) {
+              assistantText += evt.delta;
+              assistantBubble.textContent = assistantText;
+              chatMessages.scrollTop = chatMessages.scrollHeight;
+            }
+          } catch (innerErr) {
+            if (innerErr instanceof Error && innerErr.message && !innerErr.message.includes("JSON")) {
+              throw innerErr;
+            }
+          }
+        }
+      }
+
+      if (!assistantText) {
+        assistantBubble.textContent = "(Keine Antwort erhalten)";
+      } else {
+        chatHistory.push({ role: "assistant", content: assistantText });
+      }
+    } catch (err) {
+      assistantBubble.remove();
+      chatHistory.pop();
+      setChatError(err.message || "Chat-Verbindung unterbrochen.");
+    } finally {
+      chatStreaming = false;
+      updateChatSendState();
+      checkHealth();
+    }
+  }
 
   checkHealth();
   setInterval(checkHealth, 15000);

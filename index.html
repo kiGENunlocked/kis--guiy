@@ -19,6 +19,16 @@
       </div>
 
       <div class="status-group">
+        <div class="load-pills" aria-label="Systemauslastung in Prozent">
+          <span id="ramLoadPill" class="load-pill">RAM: --%</span>
+          <span id="vramLoadPill" class="load-pill">Render-Speicher: --%</span>
+        </div>
+
+        <button id="openChatTopBtn" class="chat-nav-btn" type="button">
+          <span class="new-badge">NEU!</span>
+          <span>KI-Chat</span>
+        </button>
+
         <div id="serverBadge" class="status-pill status-checking" role="status" aria-live="polite">
           <span class="dot"></span>
           <span id="serverStatusText">Prüfe Server-Status…</span>
@@ -135,6 +145,56 @@
       <span id="footerInfo">KI Bild-Studio</span>
     </footer>
   </main>
+
+  <!-- Floating "NEU!" Promo Popup -->
+  <aside id="chatPromoPopup" class="chat-promo" aria-label="Neues Sprachmodell">
+    <button id="dismissPromoBtn" class="promo-close" type="button" aria-label="Hinweis schließen">×</button>
+    <div class="promo-head">
+      <span class="new-badge">NEU!</span>
+      <strong>Ungefiltertes Sprachmodell</strong>
+    </div>
+    <p class="promo-text">Direkt hier temporär chatten – ohne Login, nichts wird gespeichert.</p>
+    <button id="openChatPromoBtn" class="promo-cta" type="button">Jetzt chatten</button>
+  </aside>
+
+  <!-- Temporary Chat Modal -->
+  <div id="chatModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="chatModalTitle">
+    <div class="chat-modal">
+      <header class="chat-modal-header">
+        <div class="chat-title-wrap">
+          <span class="new-badge">NEU!</span>
+          <h2 id="chatModalTitle">KI-Chat (Temporär)</h2>
+        </div>
+
+        <div class="chat-meta-pills">
+          <span id="chatModePill" class="load-pill">Lädt…</span>
+          <span id="chatRamPill" class="load-pill">RAM: --%</span>
+          <span id="chatVramPill" class="load-pill">Render-Speicher: --%</span>
+          <button id="clearChatBtn" class="secondary-btn small-btn" type="button">Leeren</button>
+          <button id="closeChatBtn" class="icon-btn small-icon-btn" type="button" aria-label="Chat schließen">✕</button>
+        </div>
+      </header>
+
+      <div id="chatMessages" class="chat-messages">
+        <div class="chat-welcome">
+          <p><strong>Temporärer Chat gestartet.</strong></p>
+          <p>Deine Nachrichten bleiben nur in diesem Browser-Tab und werden nirgendwo gespeichert.</p>
+        </div>
+      </div>
+
+      <p id="chatErrorBox" class="error-box chat-error hidden" role="alert"></p>
+
+      <div class="chat-composer">
+        <textarea
+          id="chatInput"
+          rows="2"
+          maxlength="4000"
+          placeholder="Nachricht eingeben… (Enter = Senden, Shift+Enter = Neue Zeile)"
+        ></textarea>
+        <button id="sendChatBtn" class="primary-btn chat-send-btn" type="button">Senden</button>
+      </div>
+    </div>
+  </div>
 
   <script src="app.js"></script>
 </body>
