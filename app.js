@@ -9,26 +9,30 @@
   let activeJobId = null;
   let chatHistory = [];
   let chatStreaming = false;
+  let savedScrollY = 0;
+  let viewportSyncTimers = [];
 
   const serverBadge = document.getElementById("serverBadge");
   const serverStatusText = document.getElementById("serverStatusText");
   const refreshStatusBtn = document.getElementById("refreshStatusBtn");
-  const ramLoadPill = document.getElementById("ramLoadPill");
-  const vramLoadPill = document.getElementById("vramLoadPill");
+  const ramMeter = document.getElementById("ramMeter");
+  const ramBarFill = document.getElementById("ramBarFill");
+  const vramMeter = document.getElementById("vramMeter");
+  const vramBarFill = document.getElementById("vramBarFill");
   const openChatTopBtn = document.getElementById("openChatTopBtn");
-  const chatPromoPopup = document.getElementById("chatPromoPopup");
-  const dismissPromoBtn = document.getElementById("dismissPromoBtn");
-  const openChatPromoBtn = document.getElementById("openChatPromoBtn");
 
   const chatModal = document.getElementById("chatModal");
   const chatDialog = document.getElementById("chatDialog");
   const closeChatBtn = document.getElementById("closeChatBtn");
   const clearChatBtn = document.getElementById("clearChatBtn");
   const chatModePill = document.getElementById("chatModePill");
-  const chatRamPill = document.getElementById("chatRamPill");
-  const chatVramPill = document.getElementById("chatVramPill");
+  const chatRamMeter = document.getElementById("chatRamMeter");
+  const chatRamBarFill = document.getElementById("chatRamBarFill");
+  const chatVramMeter = document.getElementById("chatVramMeter");
+  const chatVramBarFill = document.getElementById("chatVramBarFill");
   const chatMessages = document.getElementById("chatMessages");
   const chatErrorBox = document.getElementById("chatErrorBox");
+  const chatComposer = document.querySelector(".chat-composer");
   const chatInput = document.getElementById("chatInput");
   const sendChatBtn = document.getElementById("sendChatBtn");
 
@@ -93,22 +97,39 @@
     serverStatusText.textContent = text;
   }
 
+  function setMeter(meterEl, fillEl, pct) {
+    if (!meterEl || !fillEl) return;
+    fillEl.classList.remove("meter-low", "meter-mid", "meter-high");
+    if (typeof pct !== "number" || Number.isNaN(pct)) {
+      fillEl.style.width = "0%";
+      meterEl.setAttribute("aria-valuenow", "0");
+      return;
+    }
+    const clamped = Math.max(0, Math.min(100, Math.round(pct)));
+    fillEl.style.width = `${Math.max(4, clamped)}%`;
+    if (clamped >= 85) {
+      fillEl.classList.add("meter-high");
+    } else if (clamped >= 65) {
+      fillEl.classList.add("meter-mid");
+    } else {
+      fillEl.classList.add("meter-low");
+    }
+    meterEl.setAttribute("aria-valuenow", String(clamped));
+  }
+
   function updateLoadDisplay(info) {
     if (!info) {
-      ramLoadPill.textContent = "RAM: --%";
-      vramLoadPill.textContent = "Render-Speicher: --%";
-      chatRamPill.textContent = "RAM: --%";
-      chatVramPill.textContent = "Render-Speicher: --%";
+      setMeter(ramMeter, ramBarFill, null);
+      setMeter(vramMeter, vramBarFill, null);
+      setMeter(chatRamMeter, chatRamBarFill, null);
+      setMeter(chatVramMeter, chatVramBarFill, null);
       chatModePill.textContent = "Offline";
       return;
     }
-    const ramText = typeof info.ram_percent === "number" ? `RAM: ${info.ram_percent}%` : "RAM: --%";
-    const vramText =
-      typeof info.vram_percent === "number" ? `Render-Speicher: ${info.vram_percent}%` : "Render-Speicher: --%";
-    ramLoadPill.textContent = ramText;
-    vramLoadPill.textContent = vramText;
-    chatRamPill.textContent = ramText;
-    chatVramPill.textContent = vramText;
+    setMeter(ramMeter, ramBarFill, info.ram_percent);
+    setMeter(vramMeter, vramBarFill, info.vram_percent);
+    setMeter(chatRamMeter, chatRamBarFill, info.ram_percent);
+    setMeter(chatVramMeter, chatVramBarFill, info.vram_percent);
 
     if (!info.chat_ready) {
       chatModePill.textContent = "Chat startet…";
@@ -416,34 +437,73 @@
     }
   });
 
-  /* === Temporary Chat Modal (Mobile + Desktop) === */
+  /* === Temporary Chat Modal (iPhone Safari + Desktop) === */
   function isCoarsePointer() {
     return window.matchMedia && window.matchMedia("(pointer: coarse)").matches;
   }
 
-  function syncViewportHeight() {
-    if (!chatDialog) return;
-    if (chatModal.classList.contains("hidden") || window.innerWidth > 720 || !window.visualViewport) {
+  function clearMobileViewportStyles() {
+    chatModal.style.top = "";
+    chatModal.style.left = "";
+    chatModal.style.width = "";
+    chatModal.style.height = "";
+    chatModal.style.bottom = "";
+    chatModal.style.right = "";
+    if (chatDialog) {
       chatDialog.style.height = "";
       chatDialog.style.maxHeight = "";
+    }
+    if (chatComposer) {
+      chatComposer.style.paddingBottom = "";
+    }
+  }
+
+  function syncViewportHeight() {
+    if (chatModal.classList.contains("hidden") || window.innerWidth > 720) {
+      clearMobileViewportStyles();
       return;
     }
-    const vh = Math.round(window.visualViewport.height);
-    chatDialog.style.height = `${vh}px`;
-    chatDialog.style.maxHeight = `${vh}px`;
+    const vv = window.visualViewport;
+    if (vv) {
+      chatModal.style.top = `${Math.max(0, Math.round(vv.offsetTop))}px`;
+      chatModal.style.left = `${Math.max(0, Math.round(vv.offsetLeft))}px`;
+      chatModal.style.width = `${Math.round(vv.width)}px`;
+      chatModal.style.height = `${Math.round(vv.height)}px`;
+      chatModal.style.bottom = "auto";
+      chatModal.style.right = "auto";
+      const keyboardOpen = window.innerHeight - vv.height > 120;
+      if (chatComposer) {
+        chatComposer.style.paddingBottom = keyboardOpen ? "8px" : "";
+      }
+    }
     chatMessages.scrollTop = chatMessages.scrollHeight;
+  }
+
+  function scheduleViewportSync() {
+    viewportSyncTimers.forEach((id) => clearTimeout(id));
+    viewportSyncTimers = [];
+    syncViewportHeight();
+    viewportSyncTimers.push(setTimeout(syncViewportHeight, 100));
+    viewportSyncTimers.push(setTimeout(syncViewportHeight, 300));
   }
 
   function autoResizeChatInput() {
     chatInput.style.height = "auto";
-    chatInput.style.height = `${Math.min(chatInput.scrollHeight, 120)}px`;
+    chatInput.style.height = `${Math.min(chatInput.scrollHeight, 112)}px`;
   }
 
   function openChatModal() {
-    chatPromoPopup.classList.add("hidden");
-    chatModal.classList.remove("hidden");
+    savedScrollY = window.scrollY || window.pageYOffset || 0;
     document.body.classList.add("modal-open");
-    syncViewportHeight();
+    document.body.style.position = "fixed";
+    document.body.style.top = `-${savedScrollY}px`;
+    document.body.style.left = "0";
+    document.body.style.right = "0";
+    document.body.style.width = "100%";
+    window.scrollTo(0, 0);
+
+    chatModal.classList.remove("hidden");
+    scheduleViewportSync();
     checkHealth();
     if (!isCoarsePointer()) {
       chatInput.focus();
@@ -451,12 +511,20 @@
   }
 
   function closeChatModal() {
-    chatModal.classList.add("hidden");
-    document.body.classList.remove("modal-open");
-    if (chatDialog) {
-      chatDialog.style.height = "";
-      chatDialog.style.maxHeight = "";
+    if (document.activeElement && typeof document.activeElement.blur === "function") {
+      document.activeElement.blur();
     }
+    viewportSyncTimers.forEach((id) => clearTimeout(id));
+    viewportSyncTimers = [];
+    chatModal.classList.add("hidden");
+    clearMobileViewportStyles();
+    document.body.classList.remove("modal-open");
+    document.body.style.position = "";
+    document.body.style.top = "";
+    document.body.style.left = "";
+    document.body.style.right = "";
+    document.body.style.width = "";
+    window.scrollTo(0, savedScrollY);
   }
 
   function appendBubble(role, text) {
@@ -471,16 +539,14 @@
   }
 
   if (window.visualViewport) {
-    window.visualViewport.addEventListener("resize", syncViewportHeight);
-    window.visualViewport.addEventListener("scroll", syncViewportHeight);
+    window.visualViewport.addEventListener("resize", scheduleViewportSync);
+    window.visualViewport.addEventListener("scroll", scheduleViewportSync);
   }
-  window.addEventListener("resize", syncViewportHeight);
+  window.addEventListener("resize", scheduleViewportSync);
+  chatInput.addEventListener("focus", scheduleViewportSync);
+  chatInput.addEventListener("blur", scheduleViewportSync);
 
   openChatTopBtn.addEventListener("click", openChatModal);
-  openChatPromoBtn.addEventListener("click", openChatModal);
-  dismissPromoBtn.addEventListener("click", () => {
-    chatPromoPopup.classList.add("hidden");
-  });
   closeChatBtn.addEventListener("click", closeChatModal);
   chatModal.addEventListener("click", (e) => {
     if (e.target === chatModal) closeChatModal();
