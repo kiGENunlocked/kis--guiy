@@ -110,12 +110,17 @@
         </div>
 
         <div id="progressState" class="progress-panel hidden">
-          <div id="queueList" class="queue-list"></div>
-          <p id="queueMeta" class="queue-meta">Bitte Fenster geöffnet lassen. Bis zu 2 Bilder können gleichzeitig eingereiht werden.</p>
+          <div class="progress-header">
+            <span id="progressLabel" class="progress-title">Wird vorbereitet…</span>
+            <span id="progressPercent" class="value-tag">0%</span>
+          </div>
+          <div class="progress-track">
+            <div id="progressFill" class="progress-fill"></div>
+          </div>
+          <p id="queueMeta" class="queue-meta">Bitte Fenster geöffnet lassen.</p>
         </div>
 
         <div id="resultState" class="result-panel hidden">
-          <div id="resultTabs" class="result-tabs hidden" role="tablist" aria-label="Fertige Ergebnisse"></div>
           <div class="compare-grid">
             <figure class="compare-item">
               <figcaption>Vorher</figcaption>

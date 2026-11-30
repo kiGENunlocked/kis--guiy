@@ -386,38 +386,8 @@ textarea:focus {
   background: var(--surface-2);
   border: 1px solid var(--border);
   border-radius: 14px;
-  padding: 16px;
+  padding: 18px;
   margin-bottom: 16px;
-}
-
-.queue-list {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
-.queue-job-item {
-  background: rgba(11, 15, 23, 0.55);
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  padding: 12px;
-}
-
-.queue-job-head {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 8px;
-  margin-bottom: 4px;
-}
-
-.queue-job-prompt {
-  margin: 0 0 8px;
-  font-size: 0.79rem;
-  color: var(--muted);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 
 .progress-header {
@@ -429,7 +399,7 @@ textarea:focus {
 
 .progress-title {
   font-weight: 600;
-  font-size: 0.92rem;
+  font-size: 0.94rem;
 }
 
 .progress-track {
@@ -449,32 +419,8 @@ textarea:focus {
 
 .queue-meta {
   margin: 10px 0 0;
-  font-size: 0.82rem;
+  font-size: 0.84rem;
   color: var(--muted);
-}
-
-.result-tabs {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin-bottom: 12px;
-}
-
-.result-tab {
-  padding: 6px 12px;
-  border-radius: 999px;
-  border: 1px solid var(--border);
-  background: var(--surface-2);
-  color: var(--muted);
-  font-size: 0.8rem;
-  font-weight: 600;
-  cursor: pointer;
-}
-
-.result-tab.active {
-  color: #fff;
-  border-color: var(--accent);
-  background: rgba(99, 102, 241, 0.25);
 }
 
 .compare-grid {

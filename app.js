@@ -1,19 +1,12 @@
 (() => {
   const MAX_BYTES = 15 * 1024 * 1024;
-  const MAX_ACTIVE_JOBS = 2;
-  const MAX_COMPLETED_RESULTS = 4;
-
   let apiUrl = "";
   let serverOnline = false;
   let chatReady = false;
   let selectedFile = null;
   let previewObjectUrl = null;
-  let isUploading = false;
-  let jobSeq = 0;
-  let activeJobs = [];
-  let completedResults = [];
-  let selectedResultId = null;
-
+  let resultObjectUrl = null;
+  let activeJobId = null;
   let chatHistory = [];
   let chatStreaming = false;
 
@@ -54,10 +47,11 @@
   const errorBox = document.getElementById("errorBox");
   const idleState = document.getElementById("idleState");
   const progressState = document.getElementById("progressState");
-  const queueList = document.getElementById("queueList");
+  const progressLabel = document.getElementById("progressLabel");
+  const progressPercent = document.getElementById("progressPercent");
+  const progressFill = document.getElementById("progressFill");
   const queueMeta = document.getElementById("queueMeta");
   const resultState = document.getElementById("resultState");
-  const resultTabs = document.getElementById("resultTabs");
   const beforeImage = document.getElementById("beforeImage");
   const afterImage = document.getElementById("afterImage");
   const downloadBtn = document.getElementById("downloadBtn");
@@ -84,22 +78,8 @@
   }
 
   function updateSubmitState() {
-    if (isUploading) {
-      submitBtn.textContent = "Wird eingereiht…";
-    } else if (activeJobs.length === 0) {
-      submitBtn.textContent = "Bild bearbeiten";
-    } else if (activeJobs.length === 1) {
-      submitBtn.textContent = "2. Bild in Warteschlange einreihen (1/2)";
-    } else {
-      submitBtn.textContent = "Warteschlange voll (2/2) – bitte warten";
-    }
-
-    const ready =
-      serverOnline &&
-      Boolean(selectedFile) &&
-      promptInput.value.trim().length > 0 &&
-      activeJobs.length < MAX_ACTIVE_JOBS &&
-      !isUploading;
+    submitBtn.textContent = activeJobId ? "Wird bearbeitet…" : "Bild bearbeiten";
+    const ready = serverOnline && Boolean(selectedFile) && promptInput.value.trim().length > 0 && !activeJobId;
     submitBtn.disabled = !ready;
   }
 
@@ -200,145 +180,6 @@
     updateChatSendState();
   }
 
-  function renderPanelVisibility() {
-    if (activeJobs.length > 0) {
-      progressState.classList.remove("hidden");
-    } else {
-      progressState.classList.add("hidden");
-    }
-
-    if (completedResults.length > 0) {
-      resultState.classList.remove("hidden");
-    } else {
-      resultState.classList.add("hidden");
-    }
-
-    if (activeJobs.length === 0 && completedResults.length === 0) {
-      idleState.classList.remove("hidden");
-    } else {
-      idleState.classList.add("hidden");
-    }
-  }
-
-  function renderQueue() {
-    queueList.innerHTML = "";
-    for (const item of activeJobs) {
-      const card = document.createElement("div");
-      card.className = "queue-job-item";
-
-      const head = document.createElement("div");
-      head.className = "queue-job-head";
-
-      const title = document.createElement("span");
-      title.className = "progress-title";
-      title.textContent = `Bild #${item.seq} – ${item.label}`;
-
-      const tag = document.createElement("span");
-      tag.className = "value-tag";
-      tag.textContent = item.tagText;
-
-      head.appendChild(title);
-      head.appendChild(tag);
-
-      const promptLine = document.createElement("p");
-      promptLine.className = "queue-job-prompt";
-      promptLine.textContent = item.prompt;
-
-      const track = document.createElement("div");
-      track.className = "progress-track";
-      const fill = document.createElement("div");
-      fill.className = "progress-fill";
-      fill.style.width = `${item.percent}%`;
-      track.appendChild(fill);
-
-      card.appendChild(head);
-      card.appendChild(promptLine);
-      card.appendChild(track);
-      queueList.appendChild(card);
-    }
-
-    if (activeJobs.length >= 2) {
-      queueMeta.textContent = "Beide Plätze belegt (2/2). Es wird immer 1 Bild nach dem anderen gerendert.";
-    } else {
-      queueMeta.textContent = "Du kannst noch ein 2. Bild direkt in die Warteschlange legen.";
-    }
-    renderPanelVisibility();
-  }
-
-  function renderResults() {
-    if (completedResults.length === 0) {
-      resultTabs.classList.add("hidden");
-      resultTabs.innerHTML = "";
-      renderPanelVisibility();
-      return;
-    }
-
-    let current = completedResults.find((r) => r.jobId === selectedResultId);
-    if (!current) {
-      current = completedResults[completedResults.length - 1];
-      selectedResultId = current.jobId;
-    }
-
-    beforeImage.src = current.beforeUrl;
-    afterImage.src = current.afterUrl;
-    downloadBtn.href = current.afterUrl;
-    downloadBtn.download = `ki_bearbeitet_${current.jobId.slice(0, 8)}.png`;
-
-    resultTabs.innerHTML = "";
-    if (completedResults.length > 1) {
-      for (const res of completedResults) {
-        const btn = document.createElement("button");
-        btn.type = "button";
-        btn.role = "tab";
-        const isActive = res.jobId === selectedResultId;
-        btn.className = `result-tab${isActive ? " active" : ""}`;
-        btn.setAttribute("aria-selected", isActive ? "true" : "false");
-        btn.textContent = `Bild #${res.seq}`;
-        btn.addEventListener("click", () => {
-          selectedResultId = res.jobId;
-          renderResults();
-        });
-        resultTabs.appendChild(btn);
-      }
-      resultTabs.classList.remove("hidden");
-    } else {
-      resultTabs.classList.add("hidden");
-    }
-
-    renderPanelVisibility();
-  }
-
-  function addCompletedResult(entry, afterUrl) {
-    completedResults.push({
-      jobId: entry.jobId,
-      seq: entry.seq,
-      beforeUrl: entry.beforeUrl,
-      afterUrl,
-    });
-    selectedResultId = entry.jobId;
-
-    while (completedResults.length > MAX_COMPLETED_RESULTS) {
-      const removed = completedResults.shift();
-      if (removed) {
-        URL.revokeObjectURL(removed.beforeUrl);
-        URL.revokeObjectURL(removed.afterUrl);
-      }
-    }
-    renderResults();
-  }
-
-  function removeActiveJob(jobId, revokeBeforeUrl) {
-    const idx = activeJobs.findIndex((item) => item.jobId === jobId);
-    if (idx !== -1) {
-      const [removed] = activeJobs.splice(idx, 1);
-      if (revokeBeforeUrl && removed?.beforeUrl) {
-        URL.revokeObjectURL(removed.beforeUrl);
-      }
-    }
-    renderQueue();
-    updateSubmitState();
-  }
-
   function handleFile(file) {
     setError("");
     if (!file) return;
@@ -355,6 +196,7 @@
     if (previewObjectUrl) URL.revokeObjectURL(previewObjectUrl);
     previewObjectUrl = URL.createObjectURL(file);
     previewImage.src = previewObjectUrl;
+    beforeImage.src = previewObjectUrl;
 
     dropPlaceholder.classList.add("hidden");
     previewWrapper.classList.remove("hidden");
@@ -430,98 +272,124 @@
     }
   }
 
-  async function pollJob(entry) {
+  function resetAfterJobEnd() {
+    activeJobId = null;
+    updateSubmitState();
+    checkHealth();
+  }
+
+  async function pollJob(jobId) {
     let transientErrors = 0;
-    while (activeJobs.some((j) => j.jobId === entry.jobId)) {
-      try {
-        const resp = await fetch(`${apiUrl}/api/jobs/${entry.jobId}`, { cache: "no-store" });
-        if (!resp.ok) {
-          const errPayload = await parseJsonSafe(resp);
-          const msg = errPayload?.detail || "Statusabfrage fehlgeschlagen.";
-          if (resp.status >= 500 && transientErrors < 3) {
+    try {
+      while (activeJobId === jobId) {
+        try {
+          const resp = await fetch(`${apiUrl}/api/jobs/${jobId}`, { cache: "no-store" });
+          if (!resp.ok) {
+            const errPayload = await parseJsonSafe(resp);
+            const msg = errPayload?.detail || "Statusabfrage fehlgeschlagen.";
+            if (resp.status >= 500 && transientErrors < 3) {
+              transientErrors += 1;
+              await new Promise((r) => setTimeout(r, 1500));
+              continue;
+            }
+            const fatalErr = new Error(msg);
+            fatalErr.fatal = true;
+            throw fatalErr;
+          }
+          const job = await parseJsonSafe(resp);
+          if (!job) {
+            if (transientErrors < 3) {
+              transientErrors += 1;
+              await new Promise((r) => setTimeout(r, 1500));
+              continue;
+            }
+            const fatalErr = new Error("Ungültige Server-Antwort.");
+            fatalErr.fatal = true;
+            throw fatalErr;
+          }
+          transientErrors = 0;
+
+          if (job.status === "queued") {
+            progressLabel.textContent = `Warteschlange: Position #${job.position}`;
+            progressPercent.textContent = "Wartet";
+            progressFill.style.width = "6%";
+            queueMeta.textContent = "Es wird immer 1 Bild gleichzeitig gerendert. Dein Bild ist gleich dran.";
+          } else if (job.status === "processing") {
+            const pct = Math.max(3, Math.min(99, job.progress || 3));
+            progressLabel.textContent =
+              job.total_steps > 0 && job.step > 0
+                ? `Wird gerendert… (Schritt ${job.step}/${job.total_steps})`
+                : job.stage || "Wird gerendert…";
+            progressPercent.textContent = `${pct}%`;
+            progressFill.style.width = `${pct}%`;
+            queueMeta.textContent = "Dein Bild wird gerade gerendert…";
+          } else if (job.status === "completed") {
+            progressLabel.textContent = "Fertig!";
+            progressPercent.textContent = "100%";
+            progressFill.style.width = "100%";
+
+            const imgResp = await fetch(`${apiUrl}${job.result_url}`);
+            if (!imgResp.ok) throw new Error("Ergebnisbild konnte nicht geladen werden.");
+            const blob = await imgResp.blob();
+            if (resultObjectUrl) URL.revokeObjectURL(resultObjectUrl);
+            resultObjectUrl = URL.createObjectURL(blob);
+
+            afterImage.src = resultObjectUrl;
+            downloadBtn.href = resultObjectUrl;
+            downloadBtn.download = `ki_bearbeitet_${jobId.slice(0, 8)}.png`;
+
+            progressState.classList.add("hidden");
+            resultState.classList.remove("hidden");
+            return;
+          } else {
+            const err = new Error(job.error || "Bei der Bildverarbeitung ist ein Fehler aufgetreten.");
+            err.fatal = true;
+            throw err;
+          }
+        } catch (err) {
+          if (!err.fatal && transientErrors < 3 && err instanceof TypeError) {
             transientErrors += 1;
             await new Promise((r) => setTimeout(r, 1500));
             continue;
           }
-          throw new Error(msg);
-        }
-        const job = await parseJsonSafe(resp);
-        if (!job) {
-          if (transientErrors < 3) {
-            transientErrors += 1;
-            await new Promise((r) => setTimeout(r, 1500));
-            continue;
+          setError(err.message || "Verbindung zum Server unterbrochen. Bitte versuche es erneut.");
+          progressState.classList.add("hidden");
+          if (!resultObjectUrl) {
+            idleState.classList.remove("hidden");
+          } else {
+            resultState.classList.remove("hidden");
           }
-          throw new Error("Ungültige Server-Antwort.");
-        }
-        transientErrors = 0;
-
-        if (job.status === "queued") {
-          entry.label = `Warteschlange (#${job.position})`;
-          entry.tagText = "Wartet";
-          entry.percent = 6;
-          renderQueue();
-        } else if (job.status === "processing") {
-          const pct = Math.max(3, Math.min(99, job.progress || 3));
-          entry.label =
-            job.total_steps > 0 && job.step > 0
-              ? `Wird gerendert… (${job.step}/${job.total_steps})`
-              : job.stage || "Wird gerendert…";
-          entry.tagText = `${pct}%`;
-          entry.percent = pct;
-          renderQueue();
-        } else if (job.status === "completed") {
-          entry.label = "Fertig!";
-          entry.tagText = "100%";
-          entry.percent = 100;
-          renderQueue();
-
-          const imgResp = await fetch(`${apiUrl}${job.result_url}`);
-          if (!imgResp.ok) throw new Error("Ergebnisbild konnte nicht geladen werden.");
-          const blob = await imgResp.blob();
-          const afterUrl = URL.createObjectURL(blob);
-
-          removeActiveJob(entry.jobId, false);
-          addCompletedResult(entry, afterUrl);
-          checkHealth();
           return;
-        } else if (job.status === "failed") {
-          const err = new Error(job.error || "Bei der Bildverarbeitung ist ein Fehler aufgetreten.");
-          err.fatal = true;
-          throw err;
         }
-      } catch (err) {
-        if (!err.fatal && transientErrors < 3 && err instanceof TypeError) {
-          transientErrors += 1;
-          await new Promise((r) => setTimeout(r, 1500));
-          continue;
-        }
-        setError(err.message || "Verbindung zum Server unterbrochen. Bitte versuche es erneut.");
-        removeActiveJob(entry.jobId, true);
-        renderPanelVisibility();
-        return;
-      }
 
-      await new Promise((r) => setTimeout(r, 1000));
+        await new Promise((r) => setTimeout(r, 1000));
+      }
+    } finally {
+      resetAfterJobEnd();
     }
   }
 
   submitBtn.addEventListener("click", async () => {
-    if (!selectedFile || !apiUrl || !serverOnline || isUploading || activeJobs.length >= MAX_ACTIVE_JOBS) return;
+    if (!selectedFile || !apiUrl || !serverOnline || activeJobId) return;
     setError("");
 
-    const promptText = promptInput.value.trim();
-    const beforeSnapshotUrl = URL.createObjectURL(selectedFile);
     const formData = new FormData();
     formData.append("image", selectedFile);
-    formData.append("prompt", promptText);
+    formData.append("prompt", promptInput.value.trim());
     formData.append("steps", stepsRange.value);
     formData.append("guidance", guidanceRange.value);
 
-    isUploading = true;
-    updateSubmitState();
+    idleState.classList.add("hidden");
+    resultState.classList.add("hidden");
+    progressState.classList.remove("hidden");
+    progressLabel.textContent = "Bild wird hochgeladen…";
+    progressPercent.textContent = "0%";
+    progressFill.style.width = "3%";
+    queueMeta.textContent = "Bild wird hochgeladen…";
 
     try {
+      submitBtn.disabled = true;
+      submitBtn.textContent = "Wird hochgeladen…";
       const resp = await fetch(`${apiUrl}/api/edit`, {
         method: "POST",
         body: formData,
@@ -533,29 +401,18 @@
       if (!payload?.job_id) {
         throw new Error("Ungültige Server-Antwort beim Hochladen.");
       }
-
-      jobSeq += 1;
-      const entry = {
-        jobId: payload.job_id,
-        seq: jobSeq,
-        prompt: promptText,
-        beforeUrl: beforeSnapshotUrl,
-        label: payload.position > 1 ? `Warteschlange (#${payload.position})` : "Wird vorbereitet…",
-        tagText: payload.position > 1 ? "Wartet" : "3%",
-        percent: payload.position > 1 ? 6 : 3,
-      };
-      activeJobs.push(entry);
-      isUploading = false;
-      renderQueue();
+      activeJobId = payload.job_id;
       updateSubmitState();
-      checkHealth();
-      pollJob(entry);
+      pollJob(activeJobId);
     } catch (err) {
-      URL.revokeObjectURL(beforeSnapshotUrl);
-      isUploading = false;
       setError(err.message || "Server nicht erreichbar.");
-      renderPanelVisibility();
-      updateSubmitState();
+      progressState.classList.add("hidden");
+      if (!resultObjectUrl) {
+        idleState.classList.remove("hidden");
+      } else {
+        resultState.classList.remove("hidden");
+      }
+      resetAfterJobEnd();
     }
   });
 
