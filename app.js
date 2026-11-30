@@ -301,11 +301,11 @@
           progressFill.style.width = "6%";
           queueMeta.textContent = "Es wird immer 1 Bild gleichzeitig gerendert. Dein Bild ist gleich dran.";
         } else if (job.status === "processing") {
-          const pct = Math.max(5, Math.min(99, job.progress || 5));
+          const pct = Math.max(3, Math.min(99, job.progress || 3));
           progressLabel.textContent =
             job.total_steps > 0 && job.step > 0
               ? `Wird gerendert… (Schritt ${job.step}/${job.total_steps})`
-              : "Wird gerendert…";
+              : job.stage || "Wird gerendert…";
           progressPercent.textContent = `${pct}%`;
           progressFill.style.width = `${pct}%`;
           queueMeta.textContent = "Dein Bild wird gerade gerendert…";
