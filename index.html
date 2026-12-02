@@ -56,22 +56,28 @@
     <section class="workspace-grid">
       <!-- Left: Input Controls -->
       <article class="card">
-        <h2 class="card-title">1. Bild &amp; Anweisung</h2>
+        <h2 class="card-title">1. Bilder &amp; Anweisung</h2>
 
-        <div id="dropZone" class="drop-zone" tabindex="0" role="button" aria-label="Bild hochladen">
-          <input id="fileInput" type="file" accept="image/png,image/jpeg,image/webp" hidden />
+        <div id="dropZone" class="drop-zone" tabindex="0" role="button" aria-label="Bis zu 10 Bilder hochladen">
+          <input id="fileInput" type="file" accept="image/png,image/jpeg,image/webp" multiple hidden />
           <div id="dropPlaceholder" class="drop-placeholder">
             <div class="upload-icon">⬆</div>
-            <p class="drop-title">Bild hierher ziehen oder klicken</p>
-            <p class="drop-hint">PNG, JPG oder WebP • max. 15 MB</p>
+            <p class="drop-title">Bis zu 10 Bilder hierher ziehen oder klicken</p>
+            <p class="drop-hint">PNG, JPG oder WebP • bis zu 10 Bilder gleichzeitig (max. 15 MB/Bild)</p>
           </div>
           <div id="previewWrapper" class="preview-wrapper hidden">
-            <img id="previewImage" alt="Vorschau des hochgeladenen Bildes" />
-            <button id="changeImageBtn" class="secondary-btn small-btn" type="button">Anderes Bild wählen</button>
+            <div class="selected-toolbar">
+              <span id="selectedCountBadge" class="value-tag">0 / 10 Bilder</span>
+              <div class="selected-toolbar-actions">
+                <button id="addMoreImagesBtn" class="secondary-btn small-btn" type="button">+ Weitere</button>
+                <button id="clearImagesBtn" class="secondary-btn small-btn danger-ghost-btn" type="button">Alle entfernen</button>
+              </div>
+            </div>
+            <div id="selectedThumbs" class="selected-thumbs" aria-label="Ausgewählte Bilder"></div>
           </div>
         </div>
 
-        <label class="field-label" for="promptInput">Was soll am Bild geändert werden?</label>
+        <label class="field-label" for="promptInput">Was soll an den Bildern geändert werden?</label>
         <textarea
           id="promptInput"
           rows="4"
@@ -113,17 +119,30 @@
         <p id="errorBox" class="error-box hidden" role="alert"></p>
       </article>
 
-      <!-- Right: Queue, Progress & Result -->
+      <!-- Right: Live Progress & Batch Queue -->
       <article class="card result-card">
-        <h2 class="card-title">2. Fortschritt &amp; Ergebnis</h2>
+        <h2 class="card-title">2. Live-Fortschritt</h2>
 
         <div id="idleState" class="empty-state">
           <div class="empty-icon">✨</div>
-          <p>Lade links ein Foto hoch und beschreibe deine gewünschte Änderung.</p>
-          <p class="empty-sub">Lade einfach ein Bild hoch und starte die Bearbeitung – ganz ohne Login.</p>
+          <p>Lade links 1 bis 10 Fotos hoch und beschreibe deine gewünschte Änderung.</p>
+          <p class="empty-sub">Alle ausgewählten Bilder werden mit derselben Anweisung nacheinander bearbeitet.</p>
         </div>
 
         <div id="progressState" class="progress-panel hidden">
+          <div id="batchOverallBlock" class="batch-overall hidden">
+            <div class="batch-overall-head">
+              <span id="batchOverallLabel" class="progress-title">Bild 1 von 1</span>
+              <div class="batch-overall-right">
+                <span id="batchOverallPercent" class="value-tag">0%</span>
+                <button id="cancelBatchBtn" class="secondary-btn small-btn danger-ghost-btn" type="button">Abbrechen</button>
+              </div>
+            </div>
+            <div class="progress-track batch-track">
+              <div id="batchProgressFill" class="progress-fill batch-progress-fill"></div>
+            </div>
+          </div>
+
           <div class="progress-header">
             <span id="progressLabel" class="progress-title">Wird vorbereitet…</span>
             <span id="progressPercent" class="value-tag">0%</span>
@@ -132,27 +151,24 @@
             <div id="progressFill" class="progress-fill"></div>
           </div>
           <p id="queueMeta" class="queue-meta">Bitte Fenster geöffnet lassen.</p>
-        </div>
 
-        <div id="resultState" class="result-panel hidden">
-          <div class="compare-grid">
-            <figure class="compare-item">
-              <figcaption>Vorher</figcaption>
-              <img id="beforeImage" alt="Originalbild" />
-            </figure>
-            <figure class="compare-item">
-              <figcaption>Nachher (KI)</figcaption>
-              <img id="afterImage" alt="Bearbeitetes Bild" />
-            </figure>
-          </div>
-
-          <div class="result-actions">
-            <a id="downloadBtn" class="primary-btn download-link" download="bearbeitet.png" href="#">
-              Fertiges Bild herunterladen
-            </a>
-          </div>
+          <div id="batchQueueList" class="batch-queue-list hidden" aria-label="Stapel-Status"></div>
         </div>
       </article>
+    </section>
+
+    <section id="resultsSection" class="card results-section hidden" aria-live="polite">
+      <div class="results-header">
+        <div class="results-title-group">
+          <h2 class="card-title results-heading">3. Fertige Bilder</h2>
+          <span id="resultsCountBadge" class="value-tag">0 fertig</span>
+        </div>
+        <div class="results-header-actions">
+          <button id="downloadAllBtn" class="primary-btn small-action-btn hidden" type="button">Alle herunterladen</button>
+          <button id="clearResultsBtn" class="secondary-btn small-btn" type="button">Galerie leeren</button>
+        </div>
+      </div>
+      <div id="resultsGrid" class="results-grid"></div>
     </section>
 
     <footer class="footer">
