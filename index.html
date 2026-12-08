@@ -6,13 +6,21 @@
   <meta name="viewport"
     content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content" />
   <title>KI Bild-Studio • Qwen-Image-Edit</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap"
+    rel="stylesheet" />
   <link rel="stylesheet" href="styles.css" />
 </head>
 
 <body>
   <canvas id="bgCanvas" class="bg-canvas" aria-hidden="true"></canvas>
+  <div class="aurora-stage" aria-hidden="true">
+    <span class="aurora-orb orb-1"></span>
+    <span class="aurora-orb orb-2"></span>
+    <span class="aurora-orb orb-3"></span>
+  </div>
   <div class="bg-grid" aria-hidden="true"></div>
-  <div class="bg-glow" aria-hidden="true"></div>
   <main class="container">
     <button id="openChatTopBtn" class="chat-hero-btn" type="button">
       <span class="chat-hero-left">
@@ -69,7 +77,10 @@
         <div id="dropZone" class="drop-zone" tabindex="0" role="button" aria-label="Bis zu 10 Bilder hochladen">
           <input id="fileInput" type="file" accept="image/png,image/jpeg,image/webp" multiple hidden />
           <div id="dropPlaceholder" class="drop-placeholder">
-            <div class="upload-icon">⬆</div>
+            <div class="upload-orb" aria-hidden="true">
+              <span class="upload-ring"></span>
+              <span class="upload-icon">⬆</span>
+            </div>
             <p class="drop-title">Bis zu 10 Bilder hierher ziehen oder klicken</p>
             <p class="drop-hint">PNG, JPG oder WebP • bis zu 10 Bilder gleichzeitig (max. 15 MB/Bild)</p>
           </div>
@@ -103,21 +114,35 @@
         </div>
 
         <div class="sliders">
-          <div class="slider-row">
+          <div class="slider-row tier-fast" id="stepsRow">
             <div class="slider-head">
               <label for="stepsRange">Qualität (Schritte)</label>
-              <span id="stepsValue" class="value-tag">4</span>
+              <span id="stepsValue" class="value-tag tier-fast">4</span>
             </div>
-            <input id="stepsRange" type="range" min="3" max="12" step="1" value="4" />
+            <div class="slider-control" data-slider="steps">
+              <output id="stepsBubble" class="slider-bubble" for="stepsRange">4</output>
+              <div class="slider-rail" aria-hidden="true">
+                <div id="stepsFill" class="slider-fill"></div>
+                <div id="stepsSpark" class="slider-spark"></div>
+              </div>
+              <input id="stepsRange" type="range" min="3" max="12" step="1" value="4" />
+            </div>
             <p class="slider-hint">4 = rasend schnell (Empfohlen), höher = mehr Details</p>
           </div>
 
-          <div class="slider-row">
+          <div class="slider-row tier-fast" id="guidanceRow">
             <div class="slider-head">
               <label for="guidanceRange">Bearbeitungsstärke (Guidance)</label>
-              <span id="guidanceValue" class="value-tag">1.0</span>
+              <span id="guidanceValue" class="value-tag tier-fast">1.0</span>
             </div>
-            <input id="guidanceRange" type="range" min="1.0" max="2.5" step="0.1" value="1.0" />
+            <div class="slider-control" data-slider="guidance">
+              <output id="guidanceBubble" class="slider-bubble" for="guidanceRange">1.0</output>
+              <div class="slider-rail" aria-hidden="true">
+                <div id="guidanceFill" class="slider-fill"></div>
+                <div id="guidanceSpark" class="slider-spark"></div>
+              </div>
+              <input id="guidanceRange" type="range" min="1.0" max="2.5" step="0.1" value="1.0" />
+            </div>
             <p class="slider-hint">Niedriger = sanfter, höher = striktere Umsetzung</p>
           </div>
         </div>
@@ -134,7 +159,10 @@
         <h2 class="card-title"><span class="step-pill">02</span> Live-Fortschritt</h2>
 
         <div id="idleState" class="empty-state">
-          <div class="empty-icon">✨</div>
+          <div class="idle-orb" aria-hidden="true">
+            <span class="idle-orb-ring"></span>
+            <span class="idle-orb-core">✨</span>
+          </div>
           <p>Lade links 1 bis 10 Fotos hoch und beschreibe deine gewünschte Änderung.</p>
           <p class="empty-sub">Alle ausgewählten Bilder werden mit derselben Anweisung nacheinander bearbeitet.</p>
         </div>
@@ -155,7 +183,10 @@
           </div>
 
           <div class="progress-header">
-            <span id="progressLabel" class="progress-title">Wird vorbereitet…</span>
+            <div class="progress-title-wrap">
+              <span class="render-wave" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+              <span id="progressLabel" class="progress-title">Wird vorbereitet…</span>
+            </div>
             <span id="progressPercent" class="value-tag">0%</span>
           </div>
           <div class="progress-track">

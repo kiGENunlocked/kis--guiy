@@ -18,6 +18,7 @@
   let chatStreaming = false;
   let savedScrollY = 0;
   let viewportSyncTimers = [];
+  let triggerCelebrationBurst = () => {};
 
   const serverBadge = document.getElementById("serverBadge");
   const serverStatusText = document.getElementById("serverStatusText");
@@ -53,10 +54,14 @@
   const clearImagesBtn = document.getElementById("clearImagesBtn");
   const selectedThumbs = document.getElementById("selectedThumbs");
   const promptInput = document.getElementById("promptInput");
+  const stepsRow = document.getElementById("stepsRow");
   const stepsRange = document.getElementById("stepsRange");
   const stepsValue = document.getElementById("stepsValue");
+  const stepsBubble = document.getElementById("stepsBubble");
+  const guidanceRow = document.getElementById("guidanceRow");
   const guidanceRange = document.getElementById("guidanceRange");
   const guidanceValue = document.getElementById("guidanceValue");
+  const guidanceBubble = document.getElementById("guidanceBubble");
   const submitBtn = document.getElementById("submitBtn");
   const errorBox = document.getElementById("errorBox");
 
@@ -113,14 +118,42 @@
     let dpr = 1;
     let rafId = null;
     const pointer = { x: -9999, y: -9999 };
-    const particles = Array.from({ length: 34 }, (_, idx) => ({
+    const palette = [
+      [34, 211, 238],
+      [129, 140, 248],
+      [236, 72, 153],
+      [224, 242, 254],
+    ];
+    const particles = Array.from({ length: 42 }, (_, idx) => ({
       x: Math.random(),
       y: Math.random(),
-      vx: (Math.random() - 0.5) * 0.00038,
-      vy: (Math.random() - 0.5) * 0.00038,
-      r: 1.4 + (idx % 3) * 0.65,
-      cyan: idx % 2 === 0,
+      vx: (Math.random() - 0.5) * 0.00034,
+      vy: (Math.random() - 0.5) * 0.00034,
+      r: 1.2 + (idx % 4) * 0.6,
+      phase: Math.random() * Math.PI * 2,
+      speed: 0.018 + (idx % 5) * 0.006,
+      color: palette[idx % palette.length],
     }));
+    const bursts = [];
+
+    triggerCelebrationBurst = () => {
+      if (document.hidden || !width || !height) return;
+      const originX = width * 0.5;
+      const originY = Math.min(height * 0.3, 260);
+      for (let i = 0; i < 26; i++) {
+        const angle = (Math.PI * 2 * i) / 26 + (Math.random() - 0.5) * 0.35;
+        const vel = 2.4 + Math.random() * 4.4;
+        bursts.push({
+          x: originX,
+          y: originY,
+          vx: Math.cos(angle) * vel,
+          vy: Math.sin(angle) * vel - 1.1,
+          life: 1,
+          r: 2 + Math.random() * 2.4,
+          color: palette[i % palette.length],
+        });
+      }
+    };
 
     function resize() {
       dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -140,10 +173,22 @@
       }
       ctx.clearRect(0, 0, width, height);
 
+      if (pointer.x > 0 && pointer.y > 0) {
+        const halo = ctx.createRadialGradient(pointer.x, pointer.y, 0, pointer.x, pointer.y, 170);
+        halo.addColorStop(0, "rgba(34, 211, 238, 0.07)");
+        halo.addColorStop(0.5, "rgba(124, 58, 237, 0.03)");
+        halo.addColorStop(1, "transparent");
+        ctx.fillStyle = halo;
+        ctx.beginPath();
+        ctx.arc(pointer.x, pointer.y, 170, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
       for (let i = 0; i < particles.length; i++) {
         const p = particles[i];
         p.x += p.vx;
         p.y += p.vy;
+        p.phase += p.speed;
         if (p.x < 0 || p.x > 1) p.vx *= -1;
         if (p.y < 0 || p.y > 1) p.vy *= -1;
 
@@ -156,8 +201,8 @@
           const dy = py - q.y * height;
           const dist = Math.hypot(dx, dy);
           if (dist < 115) {
-            const alpha = (1 - dist / 115) * 0.14;
-            ctx.strokeStyle = `rgba(129, 140, 248, ${alpha.toFixed(3)})`;
+            const alpha = (1 - dist / 115) * 0.13;
+            ctx.strokeStyle = `rgba(148, 163, 255, ${alpha.toFixed(3)})`;
             ctx.lineWidth = 1;
             ctx.beginPath();
             ctx.moveTo(px, py);
@@ -167,8 +212,8 @@
         }
 
         const pDist = Math.hypot(px - pointer.x, py - pointer.y);
-        if (pDist < 140) {
-          const boost = (1 - pDist / 140) * 0.22;
+        if (pDist < 145) {
+          const boost = (1 - pDist / 145) * 0.24;
           ctx.strokeStyle = `rgba(34, 211, 238, ${boost.toFixed(3)})`;
           ctx.beginPath();
           ctx.moveTo(px, py);
@@ -176,11 +221,32 @@
           ctx.stroke();
         }
 
-        ctx.fillStyle = p.cyan ? "rgba(34, 211, 238, 0.55)" : "rgba(129, 140, 248, 0.55)";
+        const twinkle = 0.35 + 0.45 * (0.5 + 0.5 * Math.sin(p.phase));
+        const [r, g, b] = p.color;
+        ctx.fillStyle = `rgba(${r}, ${g}, ${b}, ${twinkle.toFixed(3)})`;
         ctx.beginPath();
         ctx.arc(px, py, p.r, 0, Math.PI * 2);
         ctx.fill();
       }
+
+      for (let i = bursts.length - 1; i >= 0; i--) {
+        const b = bursts[i];
+        b.x += b.vx;
+        b.y += b.vy;
+        b.vy += 0.06;
+        b.vx *= 0.985;
+        b.life -= 0.022;
+        if (b.life <= 0) {
+          bursts.splice(i, 1);
+          continue;
+        }
+        const [cr, cg, cb] = b.color;
+        ctx.fillStyle = `rgba(${cr}, ${cg}, ${cb}, ${(b.life * 0.88).toFixed(3)})`;
+        ctx.beginPath();
+        ctx.arc(b.x, b.y, b.r * b.life, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
       rafId = requestAnimationFrame(tick);
     }
 
@@ -198,6 +264,155 @@
         rafId = requestAnimationFrame(tick);
       }
     });
+  }
+
+  function spawnButtonSparks(originX, originY) {
+    if (window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    const colors = ["#22d3ee", "#818cf8", "#ec4899", "#f8fafc"];
+    for (let i = 0; i < 12; i++) {
+      const spark = document.createElement("span");
+      spark.className = "spark-particle";
+      const angle = (Math.PI * 2 * i) / 12 + (Math.random() - 0.5) * 0.45;
+      const dist = 26 + Math.random() * 44;
+      const color = colors[i % colors.length];
+      spark.style.left = `${originX}px`;
+      spark.style.top = `${originY}px`;
+      spark.style.background = color;
+      spark.style.boxShadow = `0 0 10px ${color}`;
+      spark.style.setProperty("--dx", `${Math.round(Math.cos(angle) * dist)}px`);
+      spark.style.setProperty("--dy", `${Math.round(Math.sin(angle) * dist)}px`);
+      document.body.appendChild(spark);
+      setTimeout(() => spark.remove(), 560);
+    }
+  }
+
+  function initKineticButtons() {
+    const reduced = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (!reduced && !isCoarsePointer()) {
+      [submitBtn, openChatTopBtn].forEach((btn) => {
+        if (!btn) return;
+        btn.addEventListener("pointermove", (e) => {
+          if (btn.disabled) return;
+          const rect = btn.getBoundingClientRect();
+          const dx = Math.max(-4, Math.min(4, ((e.clientX - (rect.left + rect.width / 2)) / (rect.width / 2)) * 4));
+          const dy = Math.max(-3, Math.min(3, ((e.clientY - (rect.top + rect.height / 2)) / (rect.height / 2)) * 3));
+          btn.style.setProperty("--mag-x", `${dx.toFixed(1)}px`);
+          btn.style.setProperty("--mag-y", `${dy.toFixed(1)}px`);
+        });
+        btn.addEventListener("pointerleave", () => {
+          btn.style.setProperty("--mag-x", "0px");
+          btn.style.setProperty("--mag-y", "0px");
+        });
+      });
+    }
+
+    if (submitBtn) {
+      submitBtn.addEventListener("click", (e) => {
+        if (submitBtn.disabled) return;
+        const rect = submitBtn.getBoundingClientRect();
+        const x = e.clientX || rect.left + rect.width / 2;
+        const y = e.clientY || rect.top + rect.height / 2;
+        spawnButtonSparks(x, y);
+      });
+    }
+  }
+
+  function bindKineticSlider(rangeEl, valueEl, bubbleEl, rowEl, formatFn, tierFn) {
+    if (!rangeEl) return;
+    const controlEl = rangeEl.closest(".slider-control");
+    const min = Number(rangeEl.min) || 0;
+    const max = Number(rangeEl.max) || 1;
+    const span = max - min || 1;
+    let lastRatio = (Number(rangeEl.value) - min) / span;
+    let lastFormatted = "";
+    let tiltResetTimer = null;
+    let idleDragTimer = null;
+
+    function applyTierClass(el, tierClass) {
+      if (!el) return;
+      el.classList.remove("tier-fast", "tier-mid", "tier-max");
+      el.classList.add(tierClass);
+    }
+
+    function sync(fromInput) {
+      const val = Number(rangeEl.value);
+      const ratio = Math.max(0, Math.min(1, (val - min) / span));
+      const formatted = formatFn(val);
+      const tier = tierFn(val);
+
+      if (controlEl) {
+        controlEl.style.setProperty("--ratio", ratio.toFixed(4));
+        if (fromInput) {
+          const delta = (ratio - lastRatio) * 140;
+          const tilt = Math.max(-11, Math.min(11, delta));
+          controlEl.style.setProperty("--tilt", `${tilt.toFixed(1)}deg`);
+          clearTimeout(tiltResetTimer);
+          tiltResetTimer = setTimeout(() => controlEl.style.setProperty("--tilt", "0deg"), 110);
+        }
+      }
+      lastRatio = ratio;
+
+      if (bubbleEl) bubbleEl.textContent = formatted;
+      if (valueEl) {
+        valueEl.textContent = formatted;
+        applyTierClass(valueEl, tier);
+        if (fromInput && formatted !== lastFormatted) {
+          valueEl.classList.remove("value-bump");
+          void valueEl.offsetWidth;
+          valueEl.classList.add("value-bump");
+        }
+      }
+      lastFormatted = formatted;
+      applyTierClass(rowEl, tier);
+    }
+
+    function setDragging(active) {
+      if (rowEl) rowEl.classList.toggle("is-dragging", active);
+      if (controlEl) controlEl.classList.toggle("is-dragging", active);
+    }
+
+    function stopDragging() {
+      clearTimeout(idleDragTimer);
+      setDragging(false);
+      if (controlEl) controlEl.style.setProperty("--tilt", "0deg");
+    }
+
+    rangeEl.addEventListener("pointerdown", () => setDragging(true));
+    rangeEl.addEventListener("touchstart", () => setDragging(true), { passive: true });
+    rangeEl.addEventListener("input", () => {
+      setDragging(true);
+      sync(true);
+      clearTimeout(idleDragTimer);
+      idleDragTimer = setTimeout(() => setDragging(false), 450);
+    });
+    rangeEl.addEventListener("change", stopDragging);
+
+    ["pointerup", "pointercancel", "touchend", "blur"].forEach((evt) => {
+      rangeEl.addEventListener(evt, stopDragging);
+    });
+    window.addEventListener("pointerup", stopDragging);
+    window.addEventListener("touchend", stopDragging, { passive: true });
+
+    sync(false);
+  }
+
+  function initKineticSliders() {
+    bindKineticSlider(
+      stepsRange,
+      stepsValue,
+      stepsBubble,
+      stepsRow,
+      (v) => String(Math.round(v)),
+      (v) => (v <= 5 ? "tier-fast" : v <= 8 ? "tier-mid" : "tier-max"),
+    );
+    bindKineticSlider(
+      guidanceRange,
+      guidanceValue,
+      guidanceBubble,
+      guidanceRow,
+      (v) => v.toFixed(1),
+      (v) => (v <= 1.3 ? "tier-fast" : v <= 1.9 ? "tier-mid" : "tier-max"),
+    );
   }
 
   function attachRippleEffects() {
@@ -581,18 +796,14 @@
       promptInput.classList.remove("prompt-flash");
       void promptInput.offsetWidth;
       promptInput.classList.add("prompt-flash");
+      chip.classList.add("is-selected");
+      setTimeout(() => chip.classList.remove("is-selected"), 420);
       updateSubmitState();
       promptInput.focus();
     });
   });
 
   promptInput.addEventListener("input", updateSubmitState);
-  stepsRange.addEventListener("input", () => {
-    stepsValue.textContent = stepsRange.value;
-  });
-  guidanceRange.addEventListener("input", () => {
-    guidanceValue.textContent = Number(guidanceRange.value).toFixed(1);
-  });
 
   refreshStatusBtn.addEventListener("click", () => {
     refreshStatusBtn.classList.remove("is-spinning");
@@ -714,6 +925,7 @@
       }
     }
     renderResultsGallery();
+    triggerCelebrationBurst();
     showToast(`✨ Bild #${resultSeq} ist fertig!`, "success");
   }
 
@@ -1204,6 +1416,8 @@
 
   initAmbientCanvas();
   attachRippleEffects();
+  initKineticSliders();
+  initKineticButtons();
   updateSubmitState();
   checkHealth();
   setInterval(checkHealth, 15000);
