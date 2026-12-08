@@ -1,12 +1,17 @@
 <!DOCTYPE html>
 <html lang="de">
+
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content" />
+  <meta name="viewport"
+    content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content" />
   <title>KI Bild-Studio • Qwen-Image-Edit</title>
   <link rel="stylesheet" href="styles.css" />
 </head>
+
 <body>
+  <canvas id="bgCanvas" class="bg-canvas" aria-hidden="true"></canvas>
+  <div class="bg-grid" aria-hidden="true"></div>
   <div class="bg-glow" aria-hidden="true"></div>
   <main class="container">
     <button id="openChatTopBtn" class="chat-hero-btn" type="button">
@@ -31,11 +36,13 @@
 
       <div class="status-group">
         <div class="load-meters" aria-label="Systemauslastung">
-          <div id="ramMeter" class="load-meter" role="progressbar" aria-label="RAM-Auslastung" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+          <div id="ramMeter" class="load-meter" role="progressbar" aria-label="RAM-Auslastung" aria-valuemin="0"
+            aria-valuemax="100" aria-valuenow="0">
             <span class="meter-label">RAM</span>
             <span class="meter-track"><span id="ramBarFill" class="meter-fill"></span></span>
           </div>
-          <div id="vramMeter" class="load-meter" role="progressbar" aria-label="Render-Speicher-Auslastung" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+          <div id="vramMeter" class="load-meter" role="progressbar" aria-label="Render-Speicher-Auslastung"
+            aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
             <span class="meter-label">Render-Speicher</span>
             <span class="meter-track"><span id="vramBarFill" class="meter-fill"></span></span>
           </div>
@@ -46,7 +53,8 @@
             <span class="dot"></span>
             <span id="serverStatusText">Prüfe Server-Status…</span>
           </div>
-          <button id="refreshStatusBtn" class="icon-btn" type="button" title="Status neu prüfen" aria-label="Status neu prüfen">
+          <button id="refreshStatusBtn" class="icon-btn" type="button" title="Status neu prüfen"
+            aria-label="Status neu prüfen">
             ↻
           </button>
         </div>
@@ -56,7 +64,7 @@
     <section class="workspace-grid">
       <!-- Left: Input Controls -->
       <article class="card">
-        <h2 class="card-title">1. Bilder &amp; Anweisung</h2>
+        <h2 class="card-title"><span class="step-pill">01</span> Bilder &amp; Anweisung</h2>
 
         <div id="dropZone" class="drop-zone" tabindex="0" role="button" aria-label="Bis zu 10 Bilder hochladen">
           <input id="fileInput" type="file" accept="image/png,image/jpeg,image/webp" multiple hidden />
@@ -70,7 +78,8 @@
               <span id="selectedCountBadge" class="value-tag">0 / 10 Bilder</span>
               <div class="selected-toolbar-actions">
                 <button id="addMoreImagesBtn" class="secondary-btn small-btn" type="button">+ Weitere</button>
-                <button id="clearImagesBtn" class="secondary-btn small-btn danger-ghost-btn" type="button">Alle entfernen</button>
+                <button id="clearImagesBtn" class="secondary-btn small-btn danger-ghost-btn" type="button">Alle
+                  entfernen</button>
               </div>
             </div>
             <div id="selectedThumbs" class="selected-thumbs" aria-label="Ausgewählte Bilder"></div>
@@ -78,18 +87,19 @@
         </div>
 
         <label class="field-label" for="promptInput">Was soll an den Bildern geändert werden?</label>
-        <textarea
-          id="promptInput"
-          rows="4"
-          maxlength="1000"
-          placeholder="Beispiel: Ändere die Jacke zu einer schwarzen Lederjacke und setze den Hintergrund auf einen Sonnenuntergang am Meer, Gesicht unverändert lassen."
-        ></textarea>
+        <textarea id="promptInput" rows="4" maxlength="1000"
+          placeholder="Beispiel: Ändere die Jacke zu einer schwarzen Lederjacke und setze den Hintergrund auf einen Sonnenuntergang am Meer, Gesicht unverändert lassen."></textarea>
 
         <div class="chips" aria-label="Beispiel-Befehle">
-          <button type="button" class="chip" data-prompt="Change the outfit to a tailored black leather jacket while keeping the face and pose identical">Lederjacke</button>
-          <button type="button" class="chip" data-prompt="Replace the background with a sunlit tropical beach at golden hour, natural lighting on the subject">Strand-Hintergrund</button>
-          <button type="button" class="chip" data-prompt="Change the lighting to warm cinematic studio lighting with soft shadows, keep everything else identical">Studio-Licht</button>
-          <button type="button" class="chip" data-prompt="Remove all background people and clutter, keep the main person completely unchanged">Hintergrund aufräumen</button>
+          <button type="button" class="chip"
+            data-prompt="Change the outfit to a tailored black leather jacket while keeping the face and pose identical">Lederjacke</button>
+          <button type="button" class="chip"
+            data-prompt="Replace the background with a sunlit tropical beach at golden hour, natural lighting on the subject">Strand-Hintergrund</button>
+          <button type="button" class="chip"
+            data-prompt="Change the lighting to warm cinematic studio lighting with soft shadows, keep everything else identical">Studio-Licht</button>
+          <button type="button" class="chip"
+            data-prompt="Remove all background people and clutter, keep the main person completely unchanged">Hintergrund
+            aufräumen</button>
         </div>
 
         <div class="sliders">
@@ -121,7 +131,7 @@
 
       <!-- Right: Live Progress & Batch Queue -->
       <article class="card result-card">
-        <h2 class="card-title">2. Live-Fortschritt</h2>
+        <h2 class="card-title"><span class="step-pill">02</span> Live-Fortschritt</h2>
 
         <div id="idleState" class="empty-state">
           <div class="empty-icon">✨</div>
@@ -135,7 +145,8 @@
               <span id="batchOverallLabel" class="progress-title">Bild 1 von 1</span>
               <div class="batch-overall-right">
                 <span id="batchOverallPercent" class="value-tag">0%</span>
-                <button id="cancelBatchBtn" class="secondary-btn small-btn danger-ghost-btn" type="button">Abbrechen</button>
+                <button id="cancelBatchBtn" class="secondary-btn small-btn danger-ghost-btn"
+                  type="button">Abbrechen</button>
               </div>
             </div>
             <div class="progress-track batch-track">
@@ -160,11 +171,12 @@
     <section id="resultsSection" class="card results-section hidden" aria-live="polite">
       <div class="results-header">
         <div class="results-title-group">
-          <h2 class="card-title results-heading">3. Fertige Bilder</h2>
+          <h2 class="card-title results-heading"><span class="step-pill">03</span> Fertige Bilder</h2>
           <span id="resultsCountBadge" class="value-tag">0 fertig</span>
         </div>
         <div class="results-header-actions">
-          <button id="downloadAllBtn" class="primary-btn small-action-btn hidden" type="button">Alle herunterladen</button>
+          <button id="downloadAllBtn" class="primary-btn small-action-btn hidden" type="button">Alle
+            herunterladen</button>
           <button id="clearResultsBtn" class="secondary-btn small-btn" type="button">Galerie leeren</button>
         </div>
       </div>
@@ -187,17 +199,20 @@
 
           <div class="chat-header-actions">
             <button id="clearChatBtn" class="secondary-btn small-btn" type="button">Leeren</button>
-            <button id="closeChatBtn" class="icon-btn small-icon-btn" type="button" aria-label="Chat schließen">✕</button>
+            <button id="closeChatBtn" class="icon-btn small-icon-btn" type="button"
+              aria-label="Chat schließen">✕</button>
           </div>
         </div>
 
         <div class="chat-status-strip" aria-label="Chat-Status und Auslastung">
           <span id="chatModePill" class="load-pill">Lädt…</span>
-          <div id="chatRamMeter" class="load-meter compact" role="progressbar" aria-label="RAM-Auslastung" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+          <div id="chatRamMeter" class="load-meter compact" role="progressbar" aria-label="RAM-Auslastung"
+            aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
             <span class="meter-label">RAM</span>
             <span class="meter-track"><span id="chatRamBarFill" class="meter-fill"></span></span>
           </div>
-          <div id="chatVramMeter" class="load-meter compact" role="progressbar" aria-label="Render-Speicher-Auslastung" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+          <div id="chatVramMeter" class="load-meter compact" role="progressbar" aria-label="Render-Speicher-Auslastung"
+            aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
             <span class="meter-label">Render-Speicher</span>
             <span class="meter-track"><span id="chatVramBarFill" class="meter-fill"></span></span>
           </div>
@@ -214,12 +229,7 @@
       <p id="chatErrorBox" class="error-box chat-error hidden" role="alert"></p>
 
       <div class="chat-composer">
-        <textarea
-          id="chatInput"
-          rows="1"
-          maxlength="4000"
-          placeholder="Nachricht schreiben…"
-        ></textarea>
+        <textarea id="chatInput" rows="1" maxlength="4000" placeholder="Nachricht schreiben…"></textarea>
         <button id="sendChatBtn" class="primary-btn chat-send-btn" type="button" aria-label="Senden">
           <span class="send-label">Senden</span>
           <span class="send-icon" aria-hidden="true">➤</span>
@@ -228,6 +238,15 @@
     </div>
   </div>
 
+  <div id="toastStack" class="toast-stack" aria-live="polite" aria-atomic="true"></div>
+
+  <div id="imageLightbox" class="lightbox hidden" role="dialog" aria-modal="true" aria-label="Bildvorschau">
+    <button id="closeLightboxBtn" class="icon-btn lightbox-close" type="button" aria-label="Schließen">✕</button>
+    <img id="lightboxImage" alt="Vergrößerte Vorschau" />
+    <p id="lightboxCaption" class="lightbox-caption"></p>
+  </div>
+
   <script src="app.js"></script>
 </body>
+
 </html>

@@ -27,6 +27,7 @@
   const vramMeter = document.getElementById("vramMeter");
   const vramBarFill = document.getElementById("vramBarFill");
   const openChatTopBtn = document.getElementById("openChatTopBtn");
+  const bgCanvas = document.getElementById("bgCanvas");
 
   const chatModal = document.getElementById("chatModal");
   const chatDialog = document.getElementById("chatDialog");
@@ -77,7 +78,173 @@
   const downloadAllBtn = document.getElementById("downloadAllBtn");
   const clearResultsBtn = document.getElementById("clearResultsBtn");
   const resultsGrid = document.getElementById("resultsGrid");
+  const toastStack = document.getElementById("toastStack");
+  const imageLightbox = document.getElementById("imageLightbox");
+  const closeLightboxBtn = document.getElementById("closeLightboxBtn");
+  const lightboxImage = document.getElementById("lightboxImage");
+  const lightboxCaption = document.getElementById("lightboxCaption");
   const footerInfo = document.getElementById("footerInfo");
+
+  /* === Interactive Background, Spotlight, Ripples, Toasts & Lightbox === */
+  function showToast(message, type = "info") {
+    if (!toastStack || !message) return;
+    const toast = document.createElement("div");
+    toast.className = `toast toast-${type}`;
+    toast.textContent = message;
+    toastStack.appendChild(toast);
+    while (toastStack.children.length > 3) {
+      toastStack.firstElementChild.remove();
+    }
+    setTimeout(() => {
+      toast.classList.add("is-hiding");
+      setTimeout(() => toast.remove(), 260);
+    }, 3200);
+  }
+
+  function initAmbientCanvas() {
+    if (!bgCanvas) return;
+    const reduced = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (reduced) return;
+    const ctx = bgCanvas.getContext("2d");
+    if (!ctx) return;
+
+    let width = 0;
+    let height = 0;
+    let dpr = 1;
+    let rafId = null;
+    const pointer = { x: -9999, y: -9999 };
+    const particles = Array.from({ length: 34 }, (_, idx) => ({
+      x: Math.random(),
+      y: Math.random(),
+      vx: (Math.random() - 0.5) * 0.00038,
+      vy: (Math.random() - 0.5) * 0.00038,
+      r: 1.4 + (idx % 3) * 0.65,
+      cyan: idx % 2 === 0,
+    }));
+
+    function resize() {
+      dpr = Math.min(window.devicePixelRatio || 1, 2);
+      width = window.innerWidth;
+      height = window.innerHeight;
+      bgCanvas.width = Math.round(width * dpr);
+      bgCanvas.height = Math.round(height * dpr);
+      bgCanvas.style.width = `${width}px`;
+      bgCanvas.style.height = `${height}px`;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    }
+
+    function tick() {
+      if (document.hidden) {
+        rafId = null;
+        return;
+      }
+      ctx.clearRect(0, 0, width, height);
+
+      for (let i = 0; i < particles.length; i++) {
+        const p = particles[i];
+        p.x += p.vx;
+        p.y += p.vy;
+        if (p.x < 0 || p.x > 1) p.vx *= -1;
+        if (p.y < 0 || p.y > 1) p.vy *= -1;
+
+        const px = p.x * width;
+        const py = p.y * height;
+
+        for (let j = i + 1; j < particles.length; j++) {
+          const q = particles[j];
+          const dx = px - q.x * width;
+          const dy = py - q.y * height;
+          const dist = Math.hypot(dx, dy);
+          if (dist < 115) {
+            const alpha = (1 - dist / 115) * 0.14;
+            ctx.strokeStyle = `rgba(129, 140, 248, ${alpha.toFixed(3)})`;
+            ctx.lineWidth = 1;
+            ctx.beginPath();
+            ctx.moveTo(px, py);
+            ctx.lineTo(q.x * width, q.y * height);
+            ctx.stroke();
+          }
+        }
+
+        const pDist = Math.hypot(px - pointer.x, py - pointer.y);
+        if (pDist < 140) {
+          const boost = (1 - pDist / 140) * 0.22;
+          ctx.strokeStyle = `rgba(34, 211, 238, ${boost.toFixed(3)})`;
+          ctx.beginPath();
+          ctx.moveTo(px, py);
+          ctx.lineTo(pointer.x, pointer.y);
+          ctx.stroke();
+        }
+
+        ctx.fillStyle = p.cyan ? "rgba(34, 211, 238, 0.55)" : "rgba(129, 140, 248, 0.55)";
+        ctx.beginPath();
+        ctx.arc(px, py, p.r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      rafId = requestAnimationFrame(tick);
+    }
+
+    resize();
+    rafId = requestAnimationFrame(tick);
+    window.addEventListener("resize", resize);
+    window.addEventListener("pointermove", (e) => {
+      if (e.pointerType === "mouse") {
+        pointer.x = e.clientX;
+        pointer.y = e.clientY;
+      }
+    });
+    document.addEventListener("visibilitychange", () => {
+      if (!document.hidden && !rafId) {
+        rafId = requestAnimationFrame(tick);
+      }
+    });
+  }
+
+  function attachRippleEffects() {
+    document.addEventListener("pointerdown", (e) => {
+      const target = e.target.closest(".primary-btn, .secondary-btn, .chat-hero-btn, .chip, .icon-btn");
+      if (!target || target.disabled) return;
+      target.classList.add("ripple-host");
+      const rect = target.getBoundingClientRect();
+      const size = Math.max(rect.width, rect.height) * 2.1;
+      const wave = document.createElement("span");
+      wave.className = "ripple-wave";
+      wave.style.width = `${size}px`;
+      wave.style.height = `${size}px`;
+      wave.style.left = `${e.clientX - rect.left}px`;
+      wave.style.top = `${e.clientY - rect.top}px`;
+      target.appendChild(wave);
+      setTimeout(() => wave.remove(), 560);
+    });
+
+    if (window.matchMedia && !window.matchMedia("(pointer: coarse)").matches) {
+      document.querySelectorAll(".card").forEach((card) => {
+        card.addEventListener("pointermove", (e) => {
+          const rect = card.getBoundingClientRect();
+          card.style.setProperty("--mx", `${e.clientX - rect.left}px`);
+          card.style.setProperty("--my", `${e.clientY - rect.top}px`);
+        });
+      });
+    }
+  }
+
+  function openLightbox(src, caption) {
+    if (!imageLightbox || !src) return;
+    lightboxImage.src = src;
+    lightboxCaption.textContent = caption || "";
+    imageLightbox.classList.remove("hidden");
+  }
+
+  function closeLightbox() {
+    if (!imageLightbox) return;
+    imageLightbox.classList.add("hidden");
+    lightboxImage.src = "";
+  }
+
+  closeLightboxBtn.addEventListener("click", closeLightbox);
+  imageLightbox.addEventListener("click", (e) => {
+    if (e.target === imageLightbox) closeLightbox();
+  });
 
   function setError(message) {
     if (!message) {
@@ -170,6 +337,8 @@
       chatModePill.textContent = "Chat startet…";
     } else if (info.chat_mode === "ram") {
       chatModePill.textContent = "RAM-Ausweichmodus";
+    } else if (info.chat_mode === "ondemand") {
+      chatModePill.textContent = "Bereit (On-Demand)";
     } else {
       chatModePill.textContent = "Schnellmodus";
     }
@@ -220,8 +389,12 @@
 
       if (info.comfyui_ready) {
         serverOnline = true;
-        const qText = info.queue_length > 0 ? ` • Warteschlange: ${info.queue_length}` : "";
-        setStatus("status-online", `Server Online${qText}`);
+        if (info.prewarming) {
+          setStatus("status-online", "Server Online • Modell wärmt vor…");
+        } else {
+          const qText = info.queue_length > 0 ? ` • Warteschlange: ${info.queue_length}` : "";
+          setStatus("status-online", `Server Online${qText}`);
+        }
       } else {
         serverOnline = false;
         setStatus("status-checking", "Server startet noch…");
@@ -301,6 +474,7 @@
 
     const warnings = [];
     let skippedLimit = 0;
+    let addedCount = 0;
 
     for (const file of incoming) {
       if (!["image/png", "image/jpeg", "image/webp"].includes(file.type)) {
@@ -316,6 +490,7 @@
         continue;
       }
       fileSeq += 1;
+      addedCount += 1;
       selectedFiles.push({
         id: fileSeq,
         file,
@@ -329,6 +504,9 @@
     }
     if (warnings.length > 0) {
       setError(warnings[0]);
+      showToast(warnings[0], "warn");
+    } else if (addedCount > 0) {
+      showToast(addedCount === 1 ? "1 Bild hinzugefügt" : `${addedCount} Bilder hinzugefügt`, "info");
     }
 
     renderSelectedFiles();
@@ -400,6 +578,9 @@
   document.querySelectorAll(".chip").forEach((chip) => {
     chip.addEventListener("click", () => {
       promptInput.value = chip.dataset.prompt || "";
+      promptInput.classList.remove("prompt-flash");
+      void promptInput.offsetWidth;
+      promptInput.classList.add("prompt-flash");
       updateSubmitState();
       promptInput.focus();
     });
@@ -414,6 +595,9 @@
   });
 
   refreshStatusBtn.addEventListener("click", () => {
+    refreshStatusBtn.classList.remove("is-spinning");
+    void refreshStatusBtn.offsetWidth;
+    refreshStatusBtn.classList.add("is-spinning");
     setStatus("status-checking", "Prüfe Server-Status…");
     checkHealth();
   });
@@ -479,6 +663,7 @@
       const beforeImg = document.createElement("img");
       beforeImg.src = res.beforeUrl;
       beforeImg.alt = `Originalbild ${res.name}`;
+      beforeImg.addEventListener("click", () => openLightbox(res.beforeUrl, `Vorher • ${res.name}`));
       beforeFig.appendChild(beforeCap);
       beforeFig.appendChild(beforeImg);
 
@@ -489,6 +674,7 @@
       const afterImg = document.createElement("img");
       afterImg.src = res.afterUrl;
       afterImg.alt = `Bearbeitetes Bild ${res.name}`;
+      afterImg.addEventListener("click", () => openLightbox(res.afterUrl, `Nachher (KI) • ${res.name}`));
       afterFig.appendChild(afterCap);
       afterFig.appendChild(afterImg);
 
@@ -528,9 +714,11 @@
       }
     }
     renderResultsGallery();
+    showToast(`✨ Bild #${resultSeq} ist fertig!`, "success");
   }
 
   downloadAllBtn.addEventListener("click", () => {
+    showToast(`Lade ${completedResults.length} Bilder herunter…`, "info");
     completedResults.forEach((res, idx) => {
       setTimeout(() => {
         const a = document.createElement("a");
@@ -592,9 +780,10 @@
     batchOverallBlock.classList.remove("hidden");
     const total = batchItems.length;
     const finishedCount = batchItems.filter((it) => ["completed", "failed", "cancelled"].includes(it.status)).length;
-    const partial = activeIndex >= 0 && activeIndex < total && batchItems[activeIndex].status === "processing"
-      ? activeItemPct / 100
-      : 0;
+    const partial =
+      activeIndex >= 0 && activeIndex < total && batchItems[activeIndex].status === "processing"
+        ? activeItemPct / 100
+        : 0;
     const overallPct = Math.min(100, Math.round(((finishedCount + partial) / total) * 100));
 
     batchOverallLabel.textContent = `Stapel: Bild ${Math.min(activeIndex + 1, total)} von ${total}`;
@@ -680,6 +869,7 @@
     batchCancelled = true;
     cancelBatchBtn.disabled = true;
     cancelBatchBtn.textContent = "Stoppt nach aktuellem Bild…";
+    showToast("Stapel wird nach aktuellem Bild gestoppt.", "warn");
   });
 
   submitBtn.addEventListener("click", async () => {
@@ -902,8 +1092,14 @@
     if (e.target === chatModal) closeChatModal();
   });
   document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape" && !chatModal.classList.contains("hidden")) {
-      closeChatModal();
+    if (e.key === "Escape") {
+      if (imageLightbox && !imageLightbox.classList.contains("hidden")) {
+        closeLightbox();
+        return;
+      }
+      if (!chatModal.classList.contains("hidden")) {
+        closeChatModal();
+      }
     }
   });
 
@@ -1006,6 +1202,8 @@
     }
   }
 
+  initAmbientCanvas();
+  attachRippleEffects();
   updateSubmitState();
   checkHealth();
   setInterval(checkHealth, 15000);
