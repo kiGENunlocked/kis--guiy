@@ -57,6 +57,13 @@
         </div>
 
         <div class="status-actions">
+          <div id="sessionBadge" class="session-pill"
+            title="Persönliche 1-Stunden-Sitzung – deine Bilder bleiben auch nach dem Schließen 1 Stunde erhalten">
+            <span class="session-icon" aria-hidden="true">🕒</span>
+            <span id="sessionTimerText">Sitzung: 60 Min</span>
+            <button id="newSessionBtn" class="session-reset-btn" type="button"
+              title="Neue 1-Stunden-Sitzung starten">Neu</button>
+          </div>
           <div id="serverBadge" class="status-pill status-checking" role="status" aria-live="polite">
             <span class="dot"></span>
             <span id="serverStatusText">Prüfe Server-Status…</span>
@@ -192,7 +199,7 @@
           <div class="progress-track">
             <div id="progressFill" class="progress-fill"></div>
           </div>
-          <p id="queueMeta" class="queue-meta">Bitte Fenster geöffnet lassen.</p>
+          <p id="queueMeta" class="queue-meta">Du kannst das Fenster schließen oder wechseln – deine Bilder bleiben 1 Stunde in deiner Sitzung.</p>
 
           <div id="batchQueueList" class="batch-queue-list hidden" aria-label="Stapel-Status"></div>
         </div>
@@ -253,7 +260,7 @@
       <div id="chatMessages" class="chat-messages">
         <div class="chat-welcome">
           <p><strong>Temporärer Chat gestartet.</strong></p>
-          <p>Deine Nachrichten bleiben nur in diesem Browser-Tab und werden nirgendwo gespeichert.</p>
+          <p>Bleibt für deine 1-Stunden-Sitzung lokal in deinem Browser und wird danach automatisch gelöscht.</p>
         </div>
       </div>
 

@@ -2,6 +2,10 @@
   const MAX_BYTES = 15 * 1024 * 1024;
   const MAX_FILES = 10;
   const MAX_RESULTS = 20;
+  const SESSION_TTL_MS = 60 * 60 * 1000;
+  const SESSION_STORAGE_KEY = "ki_studio_session_v1";
+  const DRAFT_STORAGE_KEY = "ki_studio_draft_v1";
+  const SESSION_COOKIE_NAME = "ki_studio_sid";
 
   let apiUrl = "";
   let serverOnline = false;
@@ -12,7 +16,16 @@
   let completedResults = [];
   let resultSeq = 0;
   let batchRunning = false;
-  let batchCancelled = false;
+  let uploadingBatch = false;
+  let syncInFlight = false;
+  let initialSessionSyncDone = false;
+  let sessionPollTimer = null;
+  let currentSession = null;
+  let latestSessionJobs = [];
+  let localBeforeMap = new Map();
+  let knownResultJobIds = new Set();
+  let fetchingResultJobIds = new Set();
+  const sliderSyncFns = [];
 
   let chatHistory = [];
   let chatStreaming = false;
@@ -20,6 +33,8 @@
   let viewportSyncTimers = [];
   let triggerCelebrationBurst = () => {};
 
+  const sessionTimerText = document.getElementById("sessionTimerText");
+  const newSessionBtn = document.getElementById("newSessionBtn");
   const serverBadge = document.getElementById("serverBadge");
   const serverStatusText = document.getElementById("serverStatusText");
   const refreshStatusBtn = document.getElementById("refreshStatusBtn");
@@ -394,6 +409,7 @@
     window.addEventListener("touchend", stopDragging, { passive: true });
 
     sync(false);
+    sliderSyncFns.push(() => sync(false));
   }
 
   function initKineticSliders() {
@@ -497,10 +513,229 @@
       submitBtn.textContent = "Bild bearbeiten";
     }
 
-    const ready = serverOnline && selectedFiles.length > 0 && promptInput.value.trim().length > 0 && !batchRunning;
+    const ready =
+      serverOnline && selectedFiles.length > 0 && promptInput.value.trim().length > 0 && !batchRunning && !uploadingBatch;
     submitBtn.disabled = !ready;
-    addMoreImagesBtn.disabled = batchRunning || selectedFiles.length >= MAX_FILES;
-    clearImagesBtn.disabled = batchRunning || selectedFiles.length === 0;
+    addMoreImagesBtn.disabled = batchRunning || uploadingBatch || selectedFiles.length >= MAX_FILES;
+    clearImagesBtn.disabled = batchRunning || uploadingBatch || selectedFiles.length === 0;
+    if (newSessionBtn) newSessionBtn.disabled = uploadingBatch;
+  }
+
+  /* === 1-Hour Personal Browser Session & Draft Persistence === */
+  function generateSessionId() {
+    if (window.crypto && typeof window.crypto.getRandomValues === "function") {
+      const bytes = new Uint8Array(16);
+      window.crypto.getRandomValues(bytes);
+      return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+    }
+    return `${Date.now().toString(16)}${Math.random().toString(16).slice(2)}`.padEnd(32, "0").slice(0, 32);
+  }
+
+  function readCookieSessionId() {
+    try {
+      const parts = document.cookie ? document.cookie.split(";") : [];
+      for (const part of parts) {
+        const [k, v] = part.trim().split("=");
+        if (k === SESSION_COOKIE_NAME && v && /^[a-f0-9]{16,64}$/i.test(v)) {
+          return v;
+        }
+      }
+    } catch {
+      // Ignore cookie access errors
+    }
+    return "";
+  }
+
+  function writeCookieSessionId(sessionId, expiresAt) {
+    try {
+      const maxAge = Math.max(60, Math.floor((expiresAt - Date.now()) / 1000));
+      document.cookie = `${SESSION_COOKIE_NAME}=${sessionId}; Max-Age=${maxAge}; SameSite=Lax; path=/`;
+    } catch {
+      // Ignore cookie write errors
+    }
+  }
+
+  function clearLocalBeforeUrls() {
+    localBeforeMap.forEach((url) => URL.revokeObjectURL(url));
+    localBeforeMap.clear();
+  }
+
+  function clearResultsState() {
+    completedResults.forEach((res) => {
+      if (res.beforeUrl) URL.revokeObjectURL(res.beforeUrl);
+      if (res.afterUrl) URL.revokeObjectURL(res.afterUrl);
+    });
+    completedResults = [];
+    resultSeq = 0;
+    knownResultJobIds.clear();
+    fetchingResultJobIds.clear();
+    clearLocalBeforeUrls();
+    renderResultsGallery();
+  }
+
+  function saveDraftState() {
+    if (!currentSession) return;
+    try {
+      const payload = {
+        sessionId: currentSession.id,
+        prompt: promptInput.value,
+        steps: stepsRange.value,
+        guidance: guidanceRange.value,
+        chatHistory: chatHistory.slice(-20),
+      };
+      localStorage.setItem(DRAFT_STORAGE_KEY, JSON.stringify(payload));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }
+
+  function updateSessionTimerDisplay() {
+    if (!currentSession || !sessionTimerText) return;
+    const msLeft = currentSession.expiresAt - Date.now();
+    if (msLeft <= 0) {
+      loadOrCreateSession({ forceNew: true, showRotateToast: true });
+      return;
+    }
+    const minsLeft = Math.max(1, Math.ceil(msLeft / 60000));
+    sessionTimerText.textContent = `Sitzung: ${minsLeft} Min`;
+  }
+
+  function resetChatUiToWelcome() {
+    chatHistory = [];
+    setChatError("");
+    chatMessages.innerHTML = `
+      <div class="chat-welcome">
+        <p><strong>Temporärer Chat gestartet.</strong></p>
+        <p>Bleibt für deine 1-Stunden-Sitzung lokal in deinem Browser und wird danach automatisch gelöscht.</p>
+      </div>
+    `;
+  }
+
+  function loadOrCreateSession({ forceNew = false, showRotateToast = false } = {}) {
+    const now = Date.now();
+    let candidate = null;
+
+    if (!forceNew) {
+      try {
+        const raw = localStorage.getItem(SESSION_STORAGE_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (
+            parsed &&
+            typeof parsed.id === "string" &&
+            /^[a-f0-9]{16,64}$/i.test(parsed.id) &&
+            Number(parsed.expiresAt) > now
+          ) {
+            candidate = {
+              id: parsed.id,
+              createdAt: Number(parsed.createdAt) || now,
+              expiresAt: Number(parsed.expiresAt),
+            };
+          }
+        }
+      } catch {
+        candidate = null;
+      }
+
+      if (!candidate) {
+        const cookieSid = readCookieSessionId();
+        if (cookieSid) {
+          candidate = {
+            id: cookieSid,
+            createdAt: now,
+            expiresAt: now + SESSION_TTL_MS,
+          };
+        }
+      }
+    }
+
+    if (!candidate) {
+      stopSessionPolling();
+      batchRunning = false;
+      uploadingBatch = false;
+      latestSessionJobs = [];
+      initialSessionSyncDone = false;
+      clearResultsState();
+      resetChatUiToWelcome();
+      try {
+        localStorage.removeItem(DRAFT_STORAGE_KEY);
+      } catch {
+        // Ignore storage errors
+      }
+      if (progressState && idleState) {
+        progressState.classList.remove("is-active");
+        progressState.classList.add("hidden");
+        idleState.classList.remove("hidden");
+      }
+
+      candidate = {
+        id: generateSessionId(),
+        createdAt: now,
+        expiresAt: now + SESSION_TTL_MS,
+      };
+      if (showRotateToast) {
+        showToast("Neue 1-Stunden-Sitzung gestartet", "info");
+      }
+    }
+
+    currentSession = candidate;
+    try {
+      localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(currentSession));
+    } catch {
+      // Ignore storage errors
+    }
+    writeCookieSessionId(currentSession.id, currentSession.expiresAt);
+    updateSessionTimerDisplay();
+    updateSubmitState();
+    return currentSession;
+  }
+
+  function ensureActiveSession({ showRotateToast = true } = {}) {
+    if (!currentSession || Date.now() >= currentSession.expiresAt) {
+      return loadOrCreateSession({ forceNew: true, showRotateToast });
+    }
+    return currentSession;
+  }
+
+  function restoreDraftState() {
+    if (!currentSession) return;
+    try {
+      const raw = localStorage.getItem(DRAFT_STORAGE_KEY);
+      if (!raw) return;
+      const parsed = JSON.parse(raw);
+      if (!parsed || parsed.sessionId !== currentSession.id) {
+        localStorage.removeItem(DRAFT_STORAGE_KEY);
+        return;
+      }
+      if (typeof parsed.prompt === "string" && parsed.prompt.length > 0) {
+        promptInput.value = parsed.prompt;
+      }
+      if (parsed.steps !== undefined) {
+        stepsRange.value = String(parsed.steps);
+      }
+      if (parsed.guidance !== undefined) {
+        guidanceRange.value = String(parsed.guidance);
+      }
+      sliderSyncFns.forEach((fn) => fn());
+
+      if (Array.isArray(parsed.chatHistory) && parsed.chatHistory.length > 0) {
+        chatHistory = [];
+        for (const msg of parsed.chatHistory) {
+          if (
+            msg &&
+            (msg.role === "user" || msg.role === "assistant") &&
+            typeof msg.content === "string" &&
+            msg.content.trim()
+          ) {
+            chatHistory.push({ role: msg.role, content: msg.content });
+            appendBubble(msg.role, msg.content);
+          }
+        }
+      }
+      updateSubmitState();
+    } catch {
+      // Ignore malformed draft
+    }
   }
 
   function updateChatSendState() {
@@ -609,6 +844,10 @@
         } else {
           const qText = info.queue_length > 0 ? ` • Warteschlange: ${info.queue_length}` : "";
           setStatus("status-online", `Server Online${qText}`);
+        }
+        if (!initialSessionSyncDone) {
+          initialSessionSyncDone = true;
+          syncSessionFromServer({ isInitialSync: true });
         }
       } else {
         serverOnline = false;
@@ -799,11 +1038,35 @@
       chip.classList.add("is-selected");
       setTimeout(() => chip.classList.remove("is-selected"), 420);
       updateSubmitState();
+      saveDraftState();
       promptInput.focus();
     });
   });
 
-  promptInput.addEventListener("input", updateSubmitState);
+  promptInput.addEventListener("input", () => {
+    updateSubmitState();
+    saveDraftState();
+  });
+  stepsRange.addEventListener("change", saveDraftState);
+  guidanceRange.addEventListener("change", saveDraftState);
+
+  if (newSessionBtn) {
+    newSessionBtn.addEventListener("click", async () => {
+      if (uploadingBatch) return;
+      const oldSid = currentSession?.id || "";
+      loadOrCreateSession({ forceNew: true, showRotateToast: true });
+      promptInput.value = "";
+      saveDraftState();
+      updateSubmitState();
+      if (apiUrl && oldSid) {
+        try {
+          await fetch(`${apiUrl}/api/sessions/${oldSid}/jobs`, { method: "DELETE" });
+        } catch {
+          // Best-effort cleanup
+        }
+      }
+    });
+  }
 
   refreshStatusBtn.addEventListener("click", () => {
     refreshStatusBtn.classList.remove("is-spinning");
@@ -908,25 +1171,77 @@
     }
   }
 
-  function addCompletedResult(fileObj, originalName, afterBlob) {
-    resultSeq += 1;
-    completedResults.push({
-      seq: resultSeq,
-      name: originalName,
-      beforeUrl: URL.createObjectURL(fileObj),
-      afterUrl: URL.createObjectURL(afterBlob),
-    });
+  async function hydrateCompletedJob(job, { silentRestore = false } = {}) {
+    if (!job?.job_id || !job.result_url) return false;
+    if (knownResultJobIds.has(job.job_id) || fetchingResultJobIds.has(job.job_id)) return false;
 
-    while (completedResults.length > MAX_RESULTS) {
-      const removed = completedResults.shift();
-      if (removed) {
-        URL.revokeObjectURL(removed.beforeUrl);
-        URL.revokeObjectURL(removed.afterUrl);
+    const sessionIdAtStart = currentSession?.id;
+    fetchingResultJobIds.add(job.job_id);
+    try {
+      const afterResp = await fetch(`${apiUrl}${job.result_url}`, { cache: "no-store" });
+      if (!afterResp.ok) return false;
+      const afterBlob = await afterResp.blob();
+
+      let beforeUrl = localBeforeMap.get(job.job_id) || "";
+      if (beforeUrl) {
+        localBeforeMap.delete(job.job_id);
+      } else if (job.input_url) {
+        try {
+          const beforeResp = await fetch(`${apiUrl}${job.input_url}`, { cache: "no-store" });
+          if (beforeResp.ok) {
+            beforeUrl = URL.createObjectURL(await beforeResp.blob());
+          }
+        } catch {
+          beforeUrl = "";
+        }
       }
+      const afterUrl = URL.createObjectURL(afterBlob);
+      if (!beforeUrl) {
+        beforeUrl = URL.createObjectURL(afterBlob);
+      }
+
+      if (!currentSession || currentSession.id !== sessionIdAtStart || knownResultJobIds.has(job.job_id)) {
+        URL.revokeObjectURL(beforeUrl);
+        URL.revokeObjectURL(afterUrl);
+        return false;
+      }
+
+      knownResultJobIds.add(job.job_id);
+      resultSeq += 1;
+      completedResults.push({
+        jobId: job.job_id,
+        seq: resultSeq,
+        createdAt: Number(job.created_at) || Date.now() / 1000,
+        name: job.original_name || "bild.png",
+        beforeUrl,
+        afterUrl,
+      });
+
+      completedResults.sort((a, b) => a.createdAt - b.createdAt);
+      completedResults.forEach((item, idx) => {
+        item.seq = idx + 1;
+      });
+      resultSeq = completedResults.length;
+
+      while (completedResults.length > MAX_RESULTS) {
+        const removed = completedResults.shift();
+        if (removed) {
+          URL.revokeObjectURL(removed.beforeUrl);
+          URL.revokeObjectURL(removed.afterUrl);
+        }
+      }
+
+      renderResultsGallery();
+      if (!silentRestore) {
+        triggerCelebrationBurst();
+        showToast(`✨ Bild #${completedResults.length} ist fertig!`, "success");
+      }
+      return true;
+    } catch {
+      return false;
+    } finally {
+      fetchingResultJobIds.delete(job.job_id);
     }
-    renderResultsGallery();
-    triggerCelebrationBurst();
-    showToast(`✨ Bild #${resultSeq} ist fertig!`, "success");
   }
 
   downloadAllBtn.addEventListener("click", () => {
@@ -943,16 +1258,33 @@
     });
   });
 
-  clearResultsBtn.addEventListener("click", () => {
-    completedResults.forEach((res) => {
-      URL.revokeObjectURL(res.beforeUrl);
-      URL.revokeObjectURL(res.afterUrl);
-    });
-    completedResults = [];
-    renderResultsGallery();
+  clearResultsBtn.addEventListener("click", async () => {
+    clearResultsState();
+    const sid = currentSession?.id;
+    if (apiUrl && sid) {
+      try {
+        await fetch(`${apiUrl}/api/sessions/${sid}/jobs`, { method: "DELETE" });
+      } catch {
+        // Ignore network errors on cleanup
+      }
+    }
   });
 
-  /* === Sequential Batch Runner (1 image at a time on backend) === */
+  /* === Background-Resilient 1-Hour Session Queue & Recovery === */
+  function stopSessionPolling() {
+    if (sessionPollTimer) {
+      clearInterval(sessionPollTimer);
+      sessionPollTimer = null;
+    }
+  }
+
+  function startSessionPolling() {
+    if (sessionPollTimer) return;
+    sessionPollTimer = setInterval(() => {
+      syncSessionFromServer({ isInitialSync: false });
+    }, 1200);
+  }
+
   function renderBatchChips(batchItems) {
     if (batchItems.length <= 1) {
       batchQueueList.classList.add("hidden");
@@ -998,109 +1330,155 @@
         : 0;
     const overallPct = Math.min(100, Math.round(((finishedCount + partial) / total) * 100));
 
-    batchOverallLabel.textContent = `Stapel: Bild ${Math.min(activeIndex + 1, total)} von ${total}`;
+    batchOverallLabel.textContent = `Stapel: Bild ${Math.min(finishedCount + 1, total)} von ${total}`;
     batchOverallPercent.textContent = `${overallPct}%`;
     setAnimatedBar(batchProgressFill, overallPct);
   }
 
-  async function pollSingleJob(jobId, onProgress) {
-    let transientErrors = 0;
-    while (true) {
-      try {
-        const resp = await fetch(`${apiUrl}/api/jobs/${jobId}`, { cache: "no-store" });
-        if (!resp.ok) {
-          const errPayload = await parseJsonSafe(resp);
-          const msg = errPayload?.detail || "Statusabfrage fehlgeschlagen.";
-          if (resp.status >= 500 && transientErrors < 3) {
-            transientErrors += 1;
-            await new Promise((r) => setTimeout(r, 1500));
-            continue;
-          }
-          const fatalErr = new Error(msg);
-          fatalErr.fatal = true;
-          throw fatalErr;
-        }
-        const job = await parseJsonSafe(resp);
-        if (!job) {
-          if (transientErrors < 3) {
-            transientErrors += 1;
-            await new Promise((r) => setTimeout(r, 1500));
-            continue;
-          }
-          const fatalErr = new Error("Ungültige Server-Antwort.");
-          fatalErr.fatal = true;
-          throw fatalErr;
-        }
-        transientErrors = 0;
+  async function syncSessionFromServer({ isInitialSync = false } = {}) {
+    if (syncInFlight || !apiUrl) return;
+    const session = ensureActiveSession({ showRotateToast: !isInitialSync });
+    syncInFlight = true;
+    try {
+      const resp = await fetch(`${apiUrl}/api/sessions/${session.id}/jobs`, { cache: "no-store" });
+      if (!resp.ok) return;
+      const data = await parseJsonSafe(resp);
+      const serverJobs = Array.isArray(data?.jobs) ? data.jobs : [];
+      latestSessionJobs = serverJobs;
 
-        if (job.status === "queued") {
-          progressLabel.textContent = `Warteschlange: Position #${job.position}`;
-          progressPercent.textContent = "Wartet";
-          setAnimatedBar(progressFill, 6);
-          queueMeta.textContent = "Es wird immer 1 Bild gleichzeitig gerendert. Dein Bild ist gleich dran.";
-          onProgress(6);
-        } else if (job.status === "processing") {
-          const pct = Math.max(4, Math.min(99, job.progress || 4));
-          progressLabel.textContent =
-            job.total_steps > 0 && job.step > 0
-              ? `Wird gerendert… (Schritt ${job.step}/${job.total_steps})`
-              : job.stage || "Wird gerendert…";
-          progressPercent.textContent = `${pct}%`;
-          setAnimatedBar(progressFill, pct);
-          queueMeta.textContent = "Dein Bild wird gerade gerendert…";
-          onProgress(pct);
-        } else if (job.status === "completed") {
-          progressLabel.textContent = "Fertig!";
-          progressPercent.textContent = "100%";
-          setAnimatedBar(progressFill, 100);
-          onProgress(100);
-
-          const imgResp = await fetch(`${apiUrl}${job.result_url}`);
-          if (!imgResp.ok) throw new Error("Ergebnisbild konnte nicht geladen werden.");
-          return await imgResp.blob();
-        } else {
-          const err = new Error(job.error || "Bei der Bildverarbeitung ist ein Fehler aufgetreten.");
-          err.fatal = true;
-          throw err;
+      const completedToFetch = serverJobs.filter(
+        (j) => j.status === "completed" && !knownResultJobIds.has(j.job_id) && !fetchingResultJobIds.has(j.job_id),
+      );
+      if (completedToFetch.length > 0) {
+        const results = await Promise.all(
+          completedToFetch.map((job) => hydrateCompletedJob(job, { silentRestore: isInitialSync })),
+        );
+        const restoredCount = results.filter(Boolean).length;
+        if (isInitialSync && restoredCount > 0) {
+          showToast(
+            `${restoredCount === 1 ? "1 gespeichertes Bild" : `${restoredCount} gespeicherte Bilder`} aus deiner 1-Std.-Sitzung wiederhergestellt`,
+            "success",
+          );
         }
-      } catch (err) {
-        if (!err.fatal && transientErrors < 3 && err instanceof TypeError) {
-          transientErrors += 1;
-          await new Promise((r) => setTimeout(r, 1500));
-          continue;
-        }
-        throw err;
       }
 
-      await new Promise((r) => setTimeout(r, 900));
+      if (uploadingBatch) return;
+
+      const activeJobs = serverJobs.filter((j) => j.status === "queued" || j.status === "processing");
+      if (activeJobs.length > 0) {
+        const wasRunning = batchRunning;
+        batchRunning = true;
+        idleState.classList.add("hidden");
+        progressState.classList.remove("hidden");
+        progressState.classList.add("is-active");
+
+        const waveAnchor = Number(activeJobs[0].created_at) || 0;
+        const waveJobs = serverJobs.filter(
+          (j) =>
+            j.status === "queued" ||
+            j.status === "processing" ||
+            (Number(j.created_at) || 0) >= waveAnchor - 45,
+        );
+        const batchItems = waveJobs.map((j) => ({
+          name: j.original_name || "bild.png",
+          status: j.status,
+        }));
+
+        const processingJob = activeJobs.find((j) => j.status === "processing") || activeJobs[0];
+        let activePct = 6;
+        if (processingJob.status === "processing") {
+          activePct = Math.max(4, Math.min(99, processingJob.progress || 4));
+          progressLabel.textContent =
+            processingJob.total_steps > 0 && processingJob.step > 0
+              ? `Wird gerendert… (Schritt ${processingJob.step}/${processingJob.total_steps})`
+              : processingJob.stage || "Wird gerendert…";
+          progressPercent.textContent = `${activePct}%`;
+          setAnimatedBar(progressFill, activePct);
+          queueMeta.textContent =
+            "Dein Bild wird gerendert – du kannst das Fenster schließen, alles bleibt 1 Std. erhalten.";
+        } else {
+          progressLabel.textContent = `Warteschlange: Position #${processingJob.position}`;
+          progressPercent.textContent = "Wartet";
+          setAnimatedBar(progressFill, 6);
+          queueMeta.textContent =
+            "Du kannst das Fenster schließen oder wechseln – deine Bilder bleiben 1 Stunde in deiner Sitzung.";
+        }
+
+        const activeWaveIdx = waveJobs.findIndex((j) => j.job_id === processingJob.job_id);
+        renderBatchChips(batchItems);
+        updateOverallBatchBar(batchItems, activeWaveIdx >= 0 ? activeWaveIdx : 0, activePct);
+
+        const hasQueued = activeJobs.some((j) => j.status === "queued");
+        cancelBatchBtn.disabled = !hasQueued;
+        cancelBatchBtn.textContent = hasQueued ? "Wartende abbrechen" : "Aktuelles Bild läuft…";
+
+        if (!wasRunning) {
+          renderSelectedFiles();
+          updateSubmitState();
+        }
+        startSessionPolling();
+      } else {
+        stopSessionPolling();
+        if (batchRunning) {
+          batchRunning = false;
+          progressState.classList.remove("is-active");
+          progressState.classList.add("hidden");
+          idleState.classList.remove("hidden");
+          cancelBatchBtn.disabled = false;
+          cancelBatchBtn.textContent = "Abbrechen";
+
+          const recentFailed = serverJobs.filter((j) => j.status === "failed" && j.error);
+          if (recentFailed.length > 0 && isInitialSync === false) {
+            setError(recentFailed.slice(-2).map((j) => `${j.original_name}: ${j.error}`).join(" | "));
+          }
+          renderSelectedFiles();
+          updateSubmitState();
+          checkHealth();
+        }
+      }
+    } catch {
+      // Ignore transient polling hiccups; next poll or visibility wakeup will retry
+    } finally {
+      syncInFlight = false;
     }
   }
 
-  cancelBatchBtn.addEventListener("click", () => {
-    if (!batchRunning || batchCancelled) return;
-    batchCancelled = true;
+  cancelBatchBtn.addEventListener("click", async () => {
+    const sid = currentSession?.id;
+    if (!apiUrl || !sid || uploadingBatch) return;
+    const queuedJobs = latestSessionJobs.filter((j) => j.status === "queued");
+    if (queuedJobs.length === 0) return;
+
     cancelBatchBtn.disabled = true;
-    cancelBatchBtn.textContent = "Stoppt nach aktuellem Bild…";
-    showToast("Stapel wird nach aktuellem Bild gestoppt.", "warn");
+    cancelBatchBtn.textContent = "Bricht ab…";
+    await Promise.all(
+      queuedJobs.map((j) =>
+        fetch(`${apiUrl}/api/jobs/${j.job_id}/cancel?session_id=${encodeURIComponent(sid)}`, {
+          method: "POST",
+        }).catch(() => null),
+      ),
+    );
+    showToast("Wartende Bilder abgebrochen (aktuelles Bild wird noch beendet).", "warn");
+    syncSessionFromServer({ isInitialSync: false });
   });
 
   submitBtn.addEventListener("click", async () => {
-    if (selectedFiles.length === 0 || !apiUrl || !serverOnline || batchRunning) return;
+    if (selectedFiles.length === 0 || !apiUrl || !serverOnline || batchRunning || uploadingBatch) return;
     setError("");
 
+    const session = ensureActiveSession({ showRotateToast: false });
     const promptText = promptInput.value.trim();
     const stepsVal = stepsRange.value;
     const guidanceVal = guidanceRange.value;
-    const batchItems = selectedFiles.map((entry) => ({
+    const filesToQueue = [...selectedFiles];
+    const batchItems = filesToQueue.map((entry) => ({
       file: entry.file,
       name: entry.name,
       status: "queued",
     }));
 
+    uploadingBatch = true;
     batchRunning = true;
-    batchCancelled = false;
-    cancelBatchBtn.disabled = false;
-    cancelBatchBtn.textContent = "Abbrechen";
     renderSelectedFiles();
     updateSubmitState();
 
@@ -1109,66 +1487,46 @@
     progressState.classList.add("is-active");
     renderBatchChips(batchItems);
     updateOverallBatchBar(batchItems, 0, 0);
+    cancelBatchBtn.disabled = true;
+    cancelBatchBtn.textContent = "Reiht ein…";
 
+    let queuedCount = 0;
     const failedMessages = [];
 
     try {
-      for (let i = 0; i < batchItems.length; i++) {
-        if (batchCancelled) {
-          for (let j = i; j < batchItems.length; j++) {
-            batchItems[j].status = "cancelled";
-          }
-          renderBatchChips(batchItems);
-          updateOverallBatchBar(batchItems, i, 0);
-          break;
-        }
-
-        const item = batchItems[i];
-        item.status = "processing";
-        renderBatchChips(batchItems);
-        updateOverallBatchBar(batchItems, i, 3);
-
+      for (let i = 0; i < filesToQueue.length; i++) {
+        const entry = filesToQueue[i];
         progressLabel.textContent =
-          batchItems.length > 1
-            ? `Bild ${i + 1}/${batchItems.length} wird hochgeladen…`
-            : "Bild wird hochgeladen…";
-        progressPercent.textContent = "3%";
-        setAnimatedBar(progressFill, 3);
-        queueMeta.textContent = `${item.name} wird an den Server übertragen…`;
+          filesToQueue.length > 1
+            ? `Bild ${i + 1}/${filesToQueue.length} wird eingereiht…`
+            : "Bild wird eingereiht…";
+        const uploadPct = Math.round(((i + 0.4) / filesToQueue.length) * 100);
+        progressPercent.textContent = `${uploadPct}%`;
+        setAnimatedBar(progressFill, uploadPct);
+        queueMeta.textContent = `${entry.name} wird an deine 1-Stunden-Sitzung übergeben…`;
 
         try {
           const formData = new FormData();
-          formData.append("image", item.file);
+          formData.append("image", entry.file);
           formData.append("prompt", promptText);
           formData.append("steps", stepsVal);
           formData.append("guidance", guidanceVal);
+          formData.append("session_id", session.id);
 
           const resp = await fetch(`${apiUrl}/api/edit`, {
             method: "POST",
             body: formData,
           });
           const payload = await parseJsonSafe(resp);
-          if (!resp.ok) {
-            throw new Error(payload?.detail || "Server-Antwort ungültig. Bitte erneut versuchen.");
+          if (!resp.ok || !payload?.job_id) {
+            throw new Error(payload?.detail || "Upload fehlgeschlagen.");
           }
-          if (!payload?.job_id) {
-            throw new Error("Ungültige Server-Antwort beim Hochladen.");
-          }
-
-          const resultBlob = await pollSingleJob(payload.job_id, (pct) => {
-            updateOverallBatchBar(batchItems, i, pct);
-          });
-
-          item.status = "completed";
-          renderBatchChips(batchItems);
-          updateOverallBatchBar(batchItems, i, 100);
-          addCompletedResult(item.file, item.name, resultBlob);
-          checkHealth();
+          localBeforeMap.set(payload.job_id, URL.createObjectURL(entry.file));
+          queuedCount += 1;
         } catch (err) {
-          item.status = "failed";
+          batchItems[i].status = "failed";
           renderBatchChips(batchItems);
-          updateOverallBatchBar(batchItems, i, 100);
-          failedMessages.push(`${item.name}: ${err.message || "Fehler bei der Verarbeitung."}`);
+          failedMessages.push(`${entry.name}: ${err.message || "Fehler beim Einreihen."}`);
         }
       }
 
@@ -1176,16 +1534,27 @@
         setError(failedMessages.join(" | "));
       }
     } finally {
-      batchRunning = false;
-      batchCancelled = false;
-      progressState.classList.remove("is-active");
-      progressState.classList.add("hidden");
-      idleState.classList.remove("hidden");
-      cancelBatchBtn.disabled = false;
-      cancelBatchBtn.textContent = "Abbrechen";
-      renderSelectedFiles();
-      updateSubmitState();
-      checkHealth();
+      uploadingBatch = false;
+      if (queuedCount > 0) {
+        showToast(
+          queuedCount > 1
+            ? `${queuedCount} Bilder eingereiht – du kannst das Fenster jetzt schließen!`
+            : "Bild eingereiht – wird im Hintergrund gerendert.",
+          "info",
+        );
+        startSessionPolling();
+        await syncSessionFromServer({ isInitialSync: false });
+        checkHealth();
+      } else {
+        batchRunning = false;
+        progressState.classList.remove("is-active");
+        progressState.classList.add("hidden");
+        idleState.classList.remove("hidden");
+        cancelBatchBtn.disabled = false;
+        cancelBatchBtn.textContent = "Abbrechen";
+        renderSelectedFiles();
+        updateSubmitState();
+      }
     }
   });
 
@@ -1317,14 +1686,8 @@
 
   clearChatBtn.addEventListener("click", () => {
     if (chatStreaming) return;
-    chatHistory = [];
-    setChatError("");
-    chatMessages.innerHTML = `
-      <div class="chat-welcome">
-        <p><strong>Temporärer Chat geleert.</strong></p>
-        <p>Deine Nachrichten bleiben nur in diesem Browser-Tab und werden nirgendwo gespeichert.</p>
-      </div>
-    `;
+    resetChatUiToWelcome();
+    saveDraftState();
   });
 
   chatInput.addEventListener("input", () => {
@@ -1348,6 +1711,7 @@
     chatInput.value = "";
     autoResizeChatInput();
     chatHistory.push({ role: "user", content: text });
+    saveDraftState();
     appendBubble("user", text);
 
     const assistantBubble = appendBubble("assistant", "…");
@@ -1402,10 +1766,12 @@
         assistantBubble.textContent = "(Keine Antwort erhalten)";
       } else {
         chatHistory.push({ role: "assistant", content: assistantText });
+        saveDraftState();
       }
     } catch (err) {
       assistantBubble.remove();
       chatHistory.pop();
+      saveDraftState();
       setChatError(err.message || "Chat-Verbindung unterbrochen.");
     } finally {
       chatStreaming = false;
@@ -1414,11 +1780,30 @@
     }
   }
 
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) {
+      updateSessionTimerDisplay();
+      syncSessionFromServer({ isInitialSync: false });
+      checkHealth();
+    }
+  });
+  window.addEventListener("pageshow", () => {
+    updateSessionTimerDisplay();
+    syncSessionFromServer({ isInitialSync: false });
+  });
+  window.addEventListener("focus", () => {
+    updateSessionTimerDisplay();
+    syncSessionFromServer({ isInitialSync: false });
+  });
+
   initAmbientCanvas();
   attachRippleEffects();
   initKineticSliders();
   initKineticButtons();
+  loadOrCreateSession();
+  restoreDraftState();
   updateSubmitState();
   checkHealth();
   setInterval(checkHealth, 15000);
+  setInterval(updateSessionTimerDisplay, 30000);
 })();
