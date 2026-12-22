@@ -1714,10 +1714,56 @@
     saveDraftState();
     appendBubble("user", text);
 
-    const assistantBubble = appendBubble("assistant", "…");
+    const assistantBubble = appendBubble("assistant", "");
+    const textSpan = document.createElement("span");
+    textSpan.className = "chat-bubble-text";
+    textSpan.textContent = "…";
+    assistantBubble.appendChild(textSpan);
+    let searchBadge = null;
     let assistantText = "";
     chatStreaming = true;
     updateChatSendState();
+
+    function upsertSearchBadge(searchEvt) {
+      if (!searchBadge) {
+        searchBadge = document.createElement("div");
+        searchBadge.className = "chat-search-badge";
+        assistantBubble.insertBefore(searchBadge, textSpan);
+      }
+      searchBadge.innerHTML = "";
+      searchBadge.classList.remove("is-searching", "is-error");
+      const label = document.createElement("span");
+      const q = searchEvt.query || "";
+      if (searchEvt.status === "searching") {
+        searchBadge.classList.add("is-searching");
+        label.textContent = `🌐 Suche im Web: „${q}“…`;
+        searchBadge.appendChild(label);
+      } else if (searchEvt.status === "done") {
+        label.textContent = `🌐 Im Web gesucht: „${q}“`;
+        searchBadge.appendChild(label);
+        if (Array.isArray(searchEvt.sources) && searchEvt.sources.length > 0) {
+          const list = document.createElement("div");
+          list.className = "chat-search-sources";
+          searchEvt.sources.slice(0, 3).forEach((src) => {
+            if (!src?.url || !/^https?:\/\//i.test(src.url)) return;
+            const a = document.createElement("a");
+            a.className = "chat-search-source";
+            a.href = src.url;
+            a.target = "_blank";
+            a.rel = "noopener noreferrer";
+            a.textContent = src.domain || "Quelle";
+            a.title = src.title || src.url;
+            list.appendChild(a);
+          });
+          if (list.children.length > 0) searchBadge.appendChild(list);
+        }
+      } else {
+        searchBadge.classList.add("is-error");
+        label.textContent = `Websuche nicht verfügbar: „${q}“`;
+        searchBadge.appendChild(label);
+      }
+      chatMessages.scrollTop = chatMessages.scrollHeight;
+    }
 
     try {
       const resp = await fetch(`${apiUrl}/api/chat`, {
@@ -1749,9 +1795,12 @@
           try {
             const evt = JSON.parse(payloadStr);
             if (evt.error) throw new Error(evt.error);
+            if (evt.search) {
+              upsertSearchBadge(evt.search);
+            }
             if (evt.delta) {
               assistantText += evt.delta;
-              assistantBubble.textContent = assistantText;
+              textSpan.textContent = assistantText;
               chatMessages.scrollTop = chatMessages.scrollHeight;
             }
           } catch (innerErr) {
@@ -1763,7 +1812,7 @@
       }
 
       if (!assistantText) {
-        assistantBubble.textContent = "(Keine Antwort erhalten)";
+        textSpan.textContent = "(Keine Antwort erhalten)";
       } else {
         chatHistory.push({ role: "assistant", content: assistantText });
         saveDraftState();

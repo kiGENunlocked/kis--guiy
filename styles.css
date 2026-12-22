@@ -2091,6 +2091,59 @@ body.modal-open {
   border-bottom-left-radius: 4px;
 }
 
+.chat-search-badge {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 8px;
+  padding: 7px 10px;
+  border-radius: 10px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: #bae6fd;
+  background: rgba(34, 211, 238, 0.1);
+  border: 1px solid rgba(34, 211, 238, 0.3);
+}
+
+.chat-search-badge.is-searching {
+  border-color: rgba(34, 211, 238, 0.6);
+  animation: activePulseGlow 1.6s ease-in-out infinite;
+}
+
+.chat-search-badge.is-error {
+  color: #fecaca;
+  background: rgba(239, 68, 68, 0.12);
+  border-color: rgba(239, 68, 68, 0.35);
+}
+
+.chat-search-sources {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.chat-search-source {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  color: #e0f2fe;
+  text-decoration: none;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.chat-search-source:hover {
+  background: rgba(34, 211, 238, 0.22);
+  border-color: rgba(34, 211, 238, 0.55);
+}
+
+.chat-bubble-text {
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
 .chat-error {
   margin: 0 18px 10px;
 }
