@@ -32,6 +32,7 @@
 
   let chatHistory = [];
   let chatStreaming = false;
+  let chatThinkingEnabled = true;
   let savedScrollY = 0;
   let viewportSyncTimers = [];
   let triggerCelebrationBurst = () => {};
@@ -52,6 +53,7 @@
   const chatDialog = document.getElementById("chatDialog");
   const closeChatBtn = document.getElementById("closeChatBtn");
   const clearChatBtn = document.getElementById("clearChatBtn");
+  const chatThinkingBtn = document.getElementById("chatThinkingBtn");
   const chatModePill = document.getElementById("chatModePill");
   const chatRamMeter = document.getElementById("chatRamMeter");
   const chatRamBarFill = document.getElementById("chatRamBarFill");
@@ -585,6 +587,7 @@
         steps: stepsRange.value,
         guidance: guidanceRange.value,
         chatHistory: chatHistory.slice(-20),
+        chatThinkingEnabled,
       };
       localStorage.setItem(DRAFT_STORAGE_KEY, JSON.stringify(payload));
     } catch {
@@ -721,6 +724,11 @@
       }
       sliderSyncFns.forEach((fn) => fn());
 
+      if (typeof parsed.chatThinkingEnabled === "boolean") {
+        chatThinkingEnabled = parsed.chatThinkingEnabled;
+      }
+      updateThinkingToggleUi();
+
       if (Array.isArray(parsed.chatHistory) && parsed.chatHistory.length > 0) {
         chatHistory = [];
         for (const msg of parsed.chatHistory) {
@@ -772,6 +780,33 @@
     meterEl.setAttribute("aria-valuenow", String(clamped));
   }
 
+  function updateThinkingToggleUi() {
+    if (!chatThinkingBtn) return;
+    chatThinkingBtn.classList.toggle("is-thinking", chatThinkingEnabled);
+    chatThinkingBtn.classList.toggle("is-fast", !chatThinkingEnabled);
+    chatThinkingBtn.setAttribute("aria-pressed", String(chatThinkingEnabled));
+    if (chatThinkingEnabled) {
+      chatThinkingBtn.textContent = "🧠 Denk-Modus";
+      chatThinkingBtn.title = "Denk-Modus aktiv: KI denkt vor der Antwort nach. Klicken für Schnellmodus.";
+    } else {
+      chatThinkingBtn.textContent = "⚡ Schnellmodus";
+      chatThinkingBtn.title = "Schnellmodus aktiv: Direkte Antwort ohne Nachdenken. Klicken für Denk-Modus.";
+    }
+  }
+
+  if (chatThinkingBtn) {
+    chatThinkingBtn.addEventListener("click", () => {
+      if (chatStreaming) return;
+      chatThinkingEnabled = !chatThinkingEnabled;
+      updateThinkingToggleUi();
+      saveDraftState();
+      showToast(
+        chatThinkingEnabled ? "🧠 Denk-Modus aktiviert" : "⚡ Schnellmodus aktiviert",
+        "info",
+      );
+    });
+  }
+
   function updateLoadDisplay(info) {
     if (!info) {
       setMeter(ramMeter, ramBarFill, null);
@@ -793,7 +828,7 @@
     } else if (info.chat_mode === "ondemand") {
       chatModePill.textContent = "Bereit (On-Demand)";
     } else {
-      chatModePill.textContent = "Schnellmodus";
+      chatModePill.textContent = "Bereit";
     }
   }
 
@@ -1823,15 +1858,42 @@
     textSpan.textContent = "…";
     assistantBubble.appendChild(textSpan);
     let searchBadge = null;
+    let thinkingBox = null;
+    let thinkingSummary = null;
+    let thinkingContentEl = null;
+    let thinkingText = "";
+    let thinkingStartMs = 0;
+    let thinkingFinalized = false;
     let assistantText = "";
     chatStreaming = true;
     updateChatSendState();
+
+    function ensureThinkingBox() {
+      if (thinkingBox) return;
+      thinkingStartMs = Date.now();
+      thinkingBox = document.createElement("details");
+      thinkingBox.className = "chat-thinking-box";
+      thinkingSummary = document.createElement("summary");
+      thinkingSummary.textContent = "🧠 Denkt nach…";
+      thinkingContentEl = document.createElement("div");
+      thinkingContentEl.className = "chat-thinking-content";
+      thinkingBox.appendChild(thinkingSummary);
+      thinkingBox.appendChild(thinkingContentEl);
+      assistantBubble.insertBefore(thinkingBox, textSpan);
+    }
+
+    function finalizeThinkingSummary() {
+      if (!thinkingBox || !thinkingSummary || thinkingFinalized) return;
+      thinkingFinalized = true;
+      const secs = Math.max(0.1, (Date.now() - thinkingStartMs) / 1000).toFixed(1).replace(".", ",");
+      thinkingSummary.textContent = `🧠 Gedankengang anzeigen (${secs} s)`;
+    }
 
     function upsertSearchBadge(searchEvt) {
       if (!searchBadge) {
         searchBadge = document.createElement("div");
         searchBadge.className = "chat-search-badge";
-        assistantBubble.insertBefore(searchBadge, textSpan);
+        assistantBubble.insertBefore(searchBadge, thinkingBox || textSpan);
       }
       searchBadge.innerHTML = "";
       searchBadge.classList.remove("is-searching", "is-error");
@@ -1872,7 +1934,7 @@
       const resp = await fetch(`${apiUrl}/api/chat`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ messages: chatHistory, temperature: 0.7 }),
+        body: JSON.stringify({ messages: chatHistory, thinking: chatThinkingEnabled }),
       });
       if (!resp.ok || !resp.body) {
         const errPayload = await parseJsonSafe(resp);
@@ -1901,7 +1963,15 @@
             if (evt.search) {
               upsertSearchBadge(evt.search);
             }
+            if (evt.reasoning) {
+              ensureThinkingBox();
+              thinkingText += evt.reasoning;
+              thinkingContentEl.textContent = thinkingText;
+              if (!assistantText) textSpan.textContent = "";
+              chatMessages.scrollTop = chatMessages.scrollHeight;
+            }
             if (evt.delta) {
+              finalizeThinkingSummary();
               assistantText += evt.delta;
               textSpan.textContent = assistantText;
               chatMessages.scrollTop = chatMessages.scrollHeight;
@@ -1914,6 +1984,7 @@
         }
       }
 
+      finalizeThinkingSummary();
       if (!assistantText) {
         textSpan.textContent = "(Keine Antwort erhalten)";
       } else {
@@ -1954,6 +2025,7 @@
   initKineticButtons();
   loadOrCreateSession();
   restoreDraftState();
+  updateThinkingToggleUi();
   updateSubmitState();
   checkHealth();
   setInterval(updateSessionTimerDisplay, 30000);
