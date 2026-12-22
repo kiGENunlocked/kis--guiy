@@ -795,18 +795,37 @@
   }
 
   async function loadServerConfig() {
-    try {
-      const resp = await fetch(`server-config.json?t=${Date.now()}`, { cache: "no-store" });
-      if (!resp.ok) return "";
-      const data = await resp.json();
-      const rawUrl = (data.apiUrl || "").trim().replace(/\/+$/, "");
-      if (data.updatedAt) {
-        footerInfo.textContent = `Status aktualisiert: ${new Date(data.updatedAt).toLocaleString("de-DE")}`;
+    const bust = Date.now();
+    const sources = [
+      `server-config.json?t=${bust}`,
+      `https://raw.githubusercontent.com/kiGENunlocked/kis--guiy/main/server-config.json?t=${bust}`,
+    ];
+    const results = await Promise.allSettled(
+      sources.map(async (url) => {
+        const resp = await fetch(url, { cache: "no-store" });
+        if (!resp.ok) throw new Error("config fetch failed");
+        return resp.json();
+      }),
+    );
+
+    let best = null;
+    for (const res of results) {
+      if (res.status !== "fulfilled" || !res.value) continue;
+      const rawUrl = String(res.value.apiUrl || "").trim().replace(/\/+$/, "");
+      if (!rawUrl.startsWith("https://")) continue;
+      const ts = res.value.updatedAt ? Date.parse(res.value.updatedAt) || 0 : 0;
+      if (!best || ts >= best.ts) {
+        best = { apiUrl: rawUrl, updatedAt: res.value.updatedAt || "", ts };
       }
-      return rawUrl;
-    } catch {
-      return "";
     }
+
+    if (best) {
+      if (best.updatedAt) {
+        footerInfo.textContent = `Status aktualisiert: ${new Date(best.updatedAt).toLocaleString("de-DE")}`;
+      }
+      return best.apiUrl;
+    }
+    return "";
   }
 
   async function checkHealth() {
@@ -826,7 +845,7 @@
 
     try {
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 5000);
+      const timer = setTimeout(() => controller.abort(), 8000);
       const resp = await fetch(`${apiUrl}/api/health`, {
         signal: controller.signal,
         cache: "no-store",
