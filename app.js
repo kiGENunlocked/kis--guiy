@@ -10,6 +10,9 @@
   let apiUrl = "";
   let serverOnline = false;
   let chatReady = false;
+  let healthCheckInFlight = false;
+  let healthPollTimer = null;
+  let lastGithubApiFallbackAt = 0;
 
   let fileSeq = 0;
   let selectedFiles = [];
@@ -794,92 +797,173 @@
     }
   }
 
-  async function loadServerConfig() {
+  async function loadServerConfig({ allowGithubApiFallback = false } = {}) {
     const bust = Date.now();
-    const sources = [
-      `server-config.json?t=${bust}`,
-      `https://raw.githubusercontent.com/kiGENunlocked/kis--guiy/main/server-config.json?t=${bust}`,
-    ];
-    const results = await Promise.allSettled(
-      sources.map(async (url) => {
-        const resp = await fetch(url, { cache: "no-store" });
-        if (!resp.ok) throw new Error("config fetch failed");
+    const fetchTasks = [
+      (async () => {
+        const resp = await fetch(`server-config.json?t=${bust}`, { cache: "no-store" });
+        if (!resp.ok) throw new Error("local config fetch failed");
         return resp.json();
-      }),
-    );
+      })(),
+      (async () => {
+        const resp = await fetch(
+          `https://raw.githubusercontent.com/kiGENunlocked/kis--guiy/main/server-config.json?t=${bust}`,
+          { cache: "no-store" },
+        );
+        if (!resp.ok) throw new Error("raw config fetch failed");
+        return resp.json();
+      })(),
+    ];
 
-    let best = null;
+    if (allowGithubApiFallback && Date.now() - lastGithubApiFallbackAt > 90000) {
+      lastGithubApiFallbackAt = Date.now();
+      fetchTasks.push(
+        (async () => {
+          const resp = await fetch(
+            `https://api.github.com/repos/kiGENunlocked/kis--guiy/contents/server-config.json?t=${bust}`,
+            { cache: "no-store" },
+          );
+          if (!resp.ok) throw new Error("github api config fetch failed");
+          const envelope = await resp.json();
+          const b64 = String(envelope?.content || "").replace(/\s+/g, "");
+          if (!b64) throw new Error("empty github api config");
+          return JSON.parse(atob(b64));
+        })(),
+      );
+    }
+
+    const results = await Promise.allSettled(fetchTasks);
+    const byUrl = new Map();
+
     for (const res of results) {
       if (res.status !== "fulfilled" || !res.value) continue;
       const rawUrl = String(res.value.apiUrl || "").trim().replace(/\/+$/, "");
       if (!rawUrl.startsWith("https://")) continue;
-      const ts = res.value.updatedAt ? Date.parse(res.value.updatedAt) || 0 : 0;
-      if (!best || ts >= best.ts) {
-        best = { apiUrl: rawUrl, updatedAt: res.value.updatedAt || "", ts };
+      const updatedAt = res.value.updatedAt || "";
+      const ts = updatedAt ? Date.parse(updatedAt) || 0 : 0;
+      const existing = byUrl.get(rawUrl);
+      if (!existing || ts > existing.ts) {
+        byUrl.set(rawUrl, { apiUrl: rawUrl, updatedAt, ts });
       }
     }
 
-    if (best) {
-      if (best.updatedAt) {
-        footerInfo.textContent = `Status aktualisiert: ${new Date(best.updatedAt).toLocaleString("de-DE")}`;
-      }
-      return best.apiUrl;
-    }
-    return "";
+    return Array.from(byUrl.values()).sort((a, b) => b.ts - a.ts);
   }
 
-  async function checkHealth() {
-    const latestUrl = await loadServerConfig();
-    if (latestUrl) {
-      apiUrl = latestUrl;
-    }
-    if (!apiUrl) {
-      serverOnline = false;
-      chatReady = false;
-      setStatus("status-offline", "Server aktuell Offline");
-      updateLoadDisplay(null);
-      updateSubmitState();
-      updateChatSendState();
-      return;
-    }
-
+  async function probeHealthUrl(candidateUrl, timeoutMs = 8000) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 8000);
-      const resp = await fetch(`${apiUrl}/api/health`, {
+      const resp = await fetch(`${candidateUrl}/api/health`, {
         signal: controller.signal,
         cache: "no-store",
       });
-      clearTimeout(timer);
       if (!resp.ok) throw new Error("Healthcheck failed");
-      const info = await resp.json();
-      chatReady = Boolean(info.chat_ready);
-      updateLoadDisplay(info);
+      return await resp.json();
+    } finally {
+      clearTimeout(timer);
+    }
+  }
 
-      if (info.comfyui_ready) {
-        serverOnline = true;
-        if (info.prewarming) {
-          setStatus("status-online", "Server Online • Modell wärmt vor…");
-        } else {
-          const qText = info.queue_length > 0 ? ` • Warteschlange: ${info.queue_length}` : "";
-          setStatus("status-online", `Server Online${qText}`);
+  function scheduleNextHealthCheck() {
+    if (healthPollTimer) {
+      clearTimeout(healthPollTimer);
+      healthPollTimer = null;
+    }
+    const delayMs = serverOnline ? 15000 : 5000;
+    healthPollTimer = setTimeout(() => {
+      checkHealth();
+    }, delayMs);
+  }
+
+  async function checkHealth() {
+    if (healthCheckInFlight) return;
+    healthCheckInFlight = true;
+
+    try {
+      const candidates = await loadServerConfig({ allowGithubApiFallback: false });
+      if (apiUrl && !candidates.some((c) => c.apiUrl === apiUrl)) {
+        candidates.push({ apiUrl, updatedAt: "", ts: -1 });
+      }
+
+      if (candidates.length === 0) {
+        const fallbackCandidates = await loadServerConfig({ allowGithubApiFallback: true });
+        for (const fc of fallbackCandidates) {
+          if (!candidates.some((c) => c.apiUrl === fc.apiUrl)) {
+            candidates.push(fc);
+          }
         }
-        if (!initialSessionSyncDone) {
-          initialSessionSyncDone = true;
-          syncSessionFromServer({ isInitialSync: true });
+      }
+
+      const testedUrls = new Set();
+      let matched = null;
+      let info = null;
+
+      for (const cand of candidates) {
+        testedUrls.add(cand.apiUrl);
+        try {
+          info = await probeHealthUrl(cand.apiUrl, 8000);
+          matched = cand;
+          break;
+        } catch {
+          // Try next candidate URL
+        }
+      }
+
+      if (!matched) {
+        const fallbackCandidates = await loadServerConfig({ allowGithubApiFallback: true });
+        for (const cand of fallbackCandidates) {
+          if (testedUrls.has(cand.apiUrl)) continue;
+          testedUrls.add(cand.apiUrl);
+          try {
+            info = await probeHealthUrl(cand.apiUrl, 8000);
+            matched = cand;
+            break;
+          } catch {
+            // Try next fallback URL
+          }
+        }
+      }
+
+      if (matched && info) {
+        apiUrl = matched.apiUrl;
+        if (matched.updatedAt) {
+          footerInfo.textContent = `Status aktualisiert: ${new Date(matched.updatedAt).toLocaleString("de-DE")}`;
+        }
+        chatReady = Boolean(info.chat_ready);
+        updateLoadDisplay(info);
+
+        if (info.comfyui_ready) {
+          serverOnline = true;
+          if (info.prewarming) {
+            setStatus("status-online", "Server Online • Modell wärmt vor…");
+          } else {
+            const qText = info.queue_length > 0 ? ` • Warteschlange: ${info.queue_length}` : "";
+            setStatus("status-online", `Server Online${qText}`);
+          }
+          if (!initialSessionSyncDone) {
+            initialSessionSyncDone = true;
+            syncSessionFromServer({ isInitialSync: true });
+          }
+        } else {
+          serverOnline = false;
+          setStatus("status-checking", "Server startet noch…");
         }
       } else {
+        if (candidates[0]?.updatedAt) {
+          footerInfo.textContent = `Status aktualisiert: ${new Date(candidates[0].updatedAt).toLocaleString("de-DE")}`;
+        }
         serverOnline = false;
-        setStatus("status-checking", "Server startet noch…");
+        chatReady = false;
+        setStatus("status-offline", "Server aktuell Offline");
+        updateLoadDisplay(null);
       }
-    } catch {
-      serverOnline = false;
-      chatReady = false;
-      setStatus("status-offline", "Server aktuell Offline");
-      updateLoadDisplay(null);
+    } finally {
+      healthCheckInFlight = false;
+      updateSubmitState();
+      updateChatSendState();
+      scheduleNextHealthCheck();
     }
-    updateSubmitState();
-    updateChatSendState();
   }
 
   /* === Multi-Image Selection (1 to 10) === */
@@ -1872,6 +1956,5 @@
   restoreDraftState();
   updateSubmitState();
   checkHealth();
-  setInterval(checkHealth, 15000);
   setInterval(updateSessionTimerDisplay, 30000);
 })();
