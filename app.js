@@ -22,20 +22,21 @@
   let uploadingBatch = false;
   let syncInFlight = false;
   let initialSessionSyncDone = false;
+  let hasPendingHydration = false;
   let sessionPollTimer = null;
   let currentSession = null;
   let latestSessionJobs = [];
   let localBeforeMap = new Map();
   let knownResultJobIds = new Set();
   let fetchingResultJobIds = new Set();
-  const sliderSyncFns = [];
 
   let chatHistory = [];
   let chatStreaming = false;
   let chatThinkingEnabled = true;
+  let chatLoadingTickTimer = null;
+  let chatLoadState = null; // { elapsed, eta, totalEst, progress, syncedAt }
   let savedScrollY = 0;
   let viewportSyncTimers = [];
-  let triggerCelebrationBurst = () => {};
 
   const sessionTimerText = document.getElementById("sessionTimerText");
   const newSessionBtn = document.getElementById("newSessionBtn");
@@ -47,7 +48,6 @@
   const vramMeter = document.getElementById("vramMeter");
   const vramBarFill = document.getElementById("vramBarFill");
   const openChatTopBtn = document.getElementById("openChatTopBtn");
-  const bgCanvas = document.getElementById("bgCanvas");
 
   const chatModal = document.getElementById("chatModal");
   const chatDialog = document.getElementById("chatDialog");
@@ -59,6 +59,11 @@
   const chatRamBarFill = document.getElementById("chatRamBarFill");
   const chatVramMeter = document.getElementById("chatVramMeter");
   const chatVramBarFill = document.getElementById("chatVramBarFill");
+  const chatLoadingBanner = document.getElementById("chatLoadingBanner");
+  const chatLoadingTitle = document.getElementById("chatLoadingTitle");
+  const chatLoadingPct = document.getElementById("chatLoadingPct");
+  const chatLoadingFill = document.getElementById("chatLoadingFill");
+  const chatLoadingTimer = document.getElementById("chatLoadingTimer");
   const chatMessages = document.getElementById("chatMessages");
   const chatErrorBox = document.getElementById("chatErrorBox");
   const chatComposer = document.querySelector(".chat-composer");
@@ -74,14 +79,12 @@
   const clearImagesBtn = document.getElementById("clearImagesBtn");
   const selectedThumbs = document.getElementById("selectedThumbs");
   const promptInput = document.getElementById("promptInput");
-  const stepsRow = document.getElementById("stepsRow");
   const stepsRange = document.getElementById("stepsRange");
   const stepsValue = document.getElementById("stepsValue");
-  const stepsBubble = document.getElementById("stepsBubble");
-  const guidanceRow = document.getElementById("guidanceRow");
+  const stepsFill = document.getElementById("stepsFill");
   const guidanceRange = document.getElementById("guidanceRange");
   const guidanceValue = document.getElementById("guidanceValue");
-  const guidanceBubble = document.getElementById("guidanceBubble");
+  const guidanceFill = document.getElementById("guidanceFill");
   const submitBtn = document.getElementById("submitBtn");
   const errorBox = document.getElementById("errorBox");
 
@@ -110,7 +113,7 @@
   const lightboxCaption = document.getElementById("lightboxCaption");
   const footerInfo = document.getElementById("footerInfo");
 
-  /* === Interactive Background, Spotlight, Ripples, Toasts & Lightbox === */
+  /* === Helpers === */
   function showToast(message, type = "info") {
     if (!toastStack || !message) return;
     const toast = document.createElement("div");
@@ -122,346 +125,46 @@
     }
     setTimeout(() => {
       toast.classList.add("is-hiding");
-      setTimeout(() => toast.remove(), 260);
+      setTimeout(() => toast.remove(), 240);
     }, 3200);
   }
 
-  function initAmbientCanvas() {
-    if (!bgCanvas) return;
-    const reduced = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    if (reduced) return;
-    const ctx = bgCanvas.getContext("2d");
-    if (!ctx) return;
-
-    let width = 0;
-    let height = 0;
-    let dpr = 1;
-    let rafId = null;
-    const pointer = { x: -9999, y: -9999 };
-    const palette = [
-      [34, 211, 238],
-      [129, 140, 248],
-      [236, 72, 153],
-      [224, 242, 254],
-    ];
-    const particles = Array.from({ length: 42 }, (_, idx) => ({
-      x: Math.random(),
-      y: Math.random(),
-      vx: (Math.random() - 0.5) * 0.00034,
-      vy: (Math.random() - 0.5) * 0.00034,
-      r: 1.2 + (idx % 4) * 0.6,
-      phase: Math.random() * Math.PI * 2,
-      speed: 0.018 + (idx % 5) * 0.006,
-      color: palette[idx % palette.length],
-    }));
-    const bursts = [];
-
-    triggerCelebrationBurst = () => {
-      if (document.hidden || !width || !height) return;
-      const originX = width * 0.5;
-      const originY = Math.min(height * 0.3, 260);
-      for (let i = 0; i < 26; i++) {
-        const angle = (Math.PI * 2 * i) / 26 + (Math.random() - 0.5) * 0.35;
-        const vel = 2.4 + Math.random() * 4.4;
-        bursts.push({
-          x: originX,
-          y: originY,
-          vx: Math.cos(angle) * vel,
-          vy: Math.sin(angle) * vel - 1.1,
-          life: 1,
-          r: 2 + Math.random() * 2.4,
-          color: palette[i % palette.length],
-        });
-      }
-    };
-
-    function resize() {
-      dpr = Math.min(window.devicePixelRatio || 1, 2);
-      width = window.innerWidth;
-      height = window.innerHeight;
-      bgCanvas.width = Math.round(width * dpr);
-      bgCanvas.height = Math.round(height * dpr);
-      bgCanvas.style.width = `${width}px`;
-      bgCanvas.style.height = `${height}px`;
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  function setError(message) {
+    if (!message) {
+      errorBox.textContent = "";
+      errorBox.classList.add("hidden");
+      return;
     }
-
-    function tick() {
-      if (document.hidden) {
-        rafId = null;
-        return;
-      }
-      ctx.clearRect(0, 0, width, height);
-
-      if (pointer.x > 0 && pointer.y > 0) {
-        const halo = ctx.createRadialGradient(pointer.x, pointer.y, 0, pointer.x, pointer.y, 170);
-        halo.addColorStop(0, "rgba(34, 211, 238, 0.07)");
-        halo.addColorStop(0.5, "rgba(124, 58, 237, 0.03)");
-        halo.addColorStop(1, "transparent");
-        ctx.fillStyle = halo;
-        ctx.beginPath();
-        ctx.arc(pointer.x, pointer.y, 170, 0, Math.PI * 2);
-        ctx.fill();
-      }
-
-      for (let i = 0; i < particles.length; i++) {
-        const p = particles[i];
-        p.x += p.vx;
-        p.y += p.vy;
-        p.phase += p.speed;
-        if (p.x < 0 || p.x > 1) p.vx *= -1;
-        if (p.y < 0 || p.y > 1) p.vy *= -1;
-
-        const px = p.x * width;
-        const py = p.y * height;
-
-        for (let j = i + 1; j < particles.length; j++) {
-          const q = particles[j];
-          const dx = px - q.x * width;
-          const dy = py - q.y * height;
-          const dist = Math.hypot(dx, dy);
-          if (dist < 115) {
-            const alpha = (1 - dist / 115) * 0.13;
-            ctx.strokeStyle = `rgba(148, 163, 255, ${alpha.toFixed(3)})`;
-            ctx.lineWidth = 1;
-            ctx.beginPath();
-            ctx.moveTo(px, py);
-            ctx.lineTo(q.x * width, q.y * height);
-            ctx.stroke();
-          }
-        }
-
-        const pDist = Math.hypot(px - pointer.x, py - pointer.y);
-        if (pDist < 145) {
-          const boost = (1 - pDist / 145) * 0.24;
-          ctx.strokeStyle = `rgba(34, 211, 238, ${boost.toFixed(3)})`;
-          ctx.beginPath();
-          ctx.moveTo(px, py);
-          ctx.lineTo(pointer.x, pointer.y);
-          ctx.stroke();
-        }
-
-        const twinkle = 0.35 + 0.45 * (0.5 + 0.5 * Math.sin(p.phase));
-        const [r, g, b] = p.color;
-        ctx.fillStyle = `rgba(${r}, ${g}, ${b}, ${twinkle.toFixed(3)})`;
-        ctx.beginPath();
-        ctx.arc(px, py, p.r, 0, Math.PI * 2);
-        ctx.fill();
-      }
-
-      for (let i = bursts.length - 1; i >= 0; i--) {
-        const b = bursts[i];
-        b.x += b.vx;
-        b.y += b.vy;
-        b.vy += 0.06;
-        b.vx *= 0.985;
-        b.life -= 0.022;
-        if (b.life <= 0) {
-          bursts.splice(i, 1);
-          continue;
-        }
-        const [cr, cg, cb] = b.color;
-        ctx.fillStyle = `rgba(${cr}, ${cg}, ${cb}, ${(b.life * 0.88).toFixed(3)})`;
-        ctx.beginPath();
-        ctx.arc(b.x, b.y, b.r * b.life, 0, Math.PI * 2);
-        ctx.fill();
-      }
-
-      rafId = requestAnimationFrame(tick);
-    }
-
-    resize();
-    rafId = requestAnimationFrame(tick);
-    window.addEventListener("resize", resize);
-    window.addEventListener("pointermove", (e) => {
-      if (e.pointerType === "mouse") {
-        pointer.x = e.clientX;
-        pointer.y = e.clientY;
-      }
-    });
-    document.addEventListener("visibilitychange", () => {
-      if (!document.hidden && !rafId) {
-        rafId = requestAnimationFrame(tick);
-      }
-    });
+    errorBox.textContent = message;
+    errorBox.classList.remove("hidden");
   }
 
-  function spawnButtonSparks(originX, originY) {
-    if (window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-    const colors = ["#22d3ee", "#818cf8", "#ec4899", "#f8fafc"];
-    for (let i = 0; i < 12; i++) {
-      const spark = document.createElement("span");
-      spark.className = "spark-particle";
-      const angle = (Math.PI * 2 * i) / 12 + (Math.random() - 0.5) * 0.45;
-      const dist = 26 + Math.random() * 44;
-      const color = colors[i % colors.length];
-      spark.style.left = `${originX}px`;
-      spark.style.top = `${originY}px`;
-      spark.style.background = color;
-      spark.style.boxShadow = `0 0 10px ${color}`;
-      spark.style.setProperty("--dx", `${Math.round(Math.cos(angle) * dist)}px`);
-      spark.style.setProperty("--dy", `${Math.round(Math.sin(angle) * dist)}px`);
-      document.body.appendChild(spark);
-      setTimeout(() => spark.remove(), 560);
+  function setChatError(message) {
+    if (!message) {
+      chatErrorBox.textContent = "";
+      chatErrorBox.classList.add("hidden");
+      return;
     }
+    chatErrorBox.textContent = message;
+    chatErrorBox.classList.remove("hidden");
   }
 
-  function initKineticButtons() {
-    const reduced = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    if (!reduced && !isCoarsePointer()) {
-      [submitBtn, openChatTopBtn].forEach((btn) => {
-        if (!btn) return;
-        btn.addEventListener("pointermove", (e) => {
-          if (btn.disabled) return;
-          const rect = btn.getBoundingClientRect();
-          const dx = Math.max(-4, Math.min(4, ((e.clientX - (rect.left + rect.width / 2)) / (rect.width / 2)) * 4));
-          const dy = Math.max(-3, Math.min(3, ((e.clientY - (rect.top + rect.height / 2)) / (rect.height / 2)) * 3));
-          btn.style.setProperty("--mag-x", `${dx.toFixed(1)}px`);
-          btn.style.setProperty("--mag-y", `${dy.toFixed(1)}px`);
-        });
-        btn.addEventListener("pointerleave", () => {
-          btn.style.setProperty("--mag-x", "0px");
-          btn.style.setProperty("--mag-y", "0px");
-        });
-      });
-    }
-
-    if (submitBtn) {
-      submitBtn.addEventListener("click", (e) => {
-        if (submitBtn.disabled) return;
-        const rect = submitBtn.getBoundingClientRect();
-        const x = e.clientX || rect.left + rect.width / 2;
-        const y = e.clientY || rect.top + rect.height / 2;
-        spawnButtonSparks(x, y);
-      });
-    }
+  function setAnimatedBar(fillEl, pct) {
+    if (!fillEl) return;
+    const clamped = Math.max(0, Math.min(100, Math.round(Number(pct) || 0)));
+    fillEl.style.width = `${clamped}%`;
+    fillEl.classList.toggle("is-empty", clamped <= 0);
   }
 
-  function bindKineticSlider(rangeEl, valueEl, bubbleEl, rowEl, formatFn, tierFn) {
-    if (!rangeEl) return;
-    const controlEl = rangeEl.closest(".slider-control");
-    const min = Number(rangeEl.min) || 0;
-    const max = Number(rangeEl.max) || 1;
-    const span = max - min || 1;
-    let lastRatio = (Number(rangeEl.value) - min) / span;
-    let lastFormatted = "";
-    let tiltResetTimer = null;
-    let idleDragTimer = null;
-
-    function applyTierClass(el, tierClass) {
-      if (!el) return;
-      el.classList.remove("tier-fast", "tier-mid", "tier-max");
-      el.classList.add(tierClass);
-    }
-
-    function sync(fromInput) {
-      const val = Number(rangeEl.value);
-      const ratio = Math.max(0, Math.min(1, (val - min) / span));
-      const formatted = formatFn(val);
-      const tier = tierFn(val);
-
-      if (controlEl) {
-        controlEl.style.setProperty("--ratio", ratio.toFixed(4));
-        if (fromInput) {
-          const delta = (ratio - lastRatio) * 140;
-          const tilt = Math.max(-11, Math.min(11, delta));
-          controlEl.style.setProperty("--tilt", `${tilt.toFixed(1)}deg`);
-          clearTimeout(tiltResetTimer);
-          tiltResetTimer = setTimeout(() => controlEl.style.setProperty("--tilt", "0deg"), 110);
-        }
-      }
-      lastRatio = ratio;
-
-      if (bubbleEl) bubbleEl.textContent = formatted;
-      if (valueEl) {
-        valueEl.textContent = formatted;
-        applyTierClass(valueEl, tier);
-        if (fromInput && formatted !== lastFormatted) {
-          valueEl.classList.remove("value-bump");
-          void valueEl.offsetWidth;
-          valueEl.classList.add("value-bump");
-        }
-      }
-      lastFormatted = formatted;
-      applyTierClass(rowEl, tier);
-    }
-
-    function setDragging(active) {
-      if (rowEl) rowEl.classList.toggle("is-dragging", active);
-      if (controlEl) controlEl.classList.toggle("is-dragging", active);
-    }
-
-    function stopDragging() {
-      clearTimeout(idleDragTimer);
-      setDragging(false);
-      if (controlEl) controlEl.style.setProperty("--tilt", "0deg");
-    }
-
-    rangeEl.addEventListener("pointerdown", () => setDragging(true));
-    rangeEl.addEventListener("touchstart", () => setDragging(true), { passive: true });
-    rangeEl.addEventListener("input", () => {
-      setDragging(true);
-      sync(true);
-      clearTimeout(idleDragTimer);
-      idleDragTimer = setTimeout(() => setDragging(false), 450);
-    });
-    rangeEl.addEventListener("change", stopDragging);
-
-    ["pointerup", "pointercancel", "touchend", "blur"].forEach((evt) => {
-      rangeEl.addEventListener(evt, stopDragging);
-    });
-    window.addEventListener("pointerup", stopDragging);
-    window.addEventListener("touchend", stopDragging, { passive: true });
-
-    sync(false);
-    sliderSyncFns.push(() => sync(false));
+  function formatDuration(totalSeconds) {
+    const s = Math.max(0, Math.round(Number(totalSeconds) || 0));
+    const mins = Math.floor(s / 60);
+    const secs = s % 60;
+    return `${mins}:${String(secs).padStart(2, "0")}`;
   }
 
-  function initKineticSliders() {
-    bindKineticSlider(
-      stepsRange,
-      stepsValue,
-      stepsBubble,
-      stepsRow,
-      (v) => String(Math.round(v)),
-      (v) => (v <= 5 ? "tier-fast" : v <= 8 ? "tier-mid" : "tier-max"),
-    );
-    bindKineticSlider(
-      guidanceRange,
-      guidanceValue,
-      guidanceBubble,
-      guidanceRow,
-      (v) => v.toFixed(1),
-      (v) => (v <= 1.3 ? "tier-fast" : v <= 1.9 ? "tier-mid" : "tier-max"),
-    );
-  }
-
-  function attachRippleEffects() {
-    document.addEventListener("pointerdown", (e) => {
-      const target = e.target.closest(".primary-btn, .secondary-btn, .chat-hero-btn, .chip, .icon-btn");
-      if (!target || target.disabled) return;
-      target.classList.add("ripple-host");
-      const rect = target.getBoundingClientRect();
-      const size = Math.max(rect.width, rect.height) * 2.1;
-      const wave = document.createElement("span");
-      wave.className = "ripple-wave";
-      wave.style.width = `${size}px`;
-      wave.style.height = `${size}px`;
-      wave.style.left = `${e.clientX - rect.left}px`;
-      wave.style.top = `${e.clientY - rect.top}px`;
-      target.appendChild(wave);
-      setTimeout(() => wave.remove(), 560);
-    });
-
-    if (window.matchMedia && !window.matchMedia("(pointer: coarse)").matches) {
-      document.querySelectorAll(".card").forEach((card) => {
-        card.addEventListener("pointermove", (e) => {
-          const rect = card.getBoundingClientRect();
-          card.style.setProperty("--mx", `${e.clientX - rect.left}px`);
-          card.style.setProperty("--my", `${e.clientY - rect.top}px`);
-        });
-      });
-    }
+  function isCoarsePointer() {
+    return Boolean(window.matchMedia && window.matchMedia("(pointer: coarse)").matches);
   }
 
   function openLightbox(src, caption) {
@@ -474,87 +177,91 @@
   function closeLightbox() {
     if (!imageLightbox) return;
     imageLightbox.classList.add("hidden");
-    lightboxImage.src = "";
+    lightboxImage.removeAttribute("src");
   }
 
-  closeLightboxBtn.addEventListener("click", closeLightbox);
-  imageLightbox.addEventListener("click", (e) => {
-    if (e.target === imageLightbox) closeLightbox();
+  if (closeLightboxBtn) closeLightboxBtn.addEventListener("click", closeLightbox);
+  if (imageLightbox) {
+    imageLightbox.addEventListener("click", (e) => {
+      if (e.target === imageLightbox) closeLightbox();
+    });
+  }
+
+  /* === Sliders === */
+  function syncSlider(rangeEl, valueEl, fillEl, decimals = 0) {
+    if (!rangeEl || !valueEl || !fillEl) return;
+    const min = Number(rangeEl.min);
+    const max = Number(rangeEl.max);
+    const val = Number(rangeEl.value);
+    const pct = max > min ? ((val - min) / (max - min)) * 100 : 0;
+    valueEl.textContent = decimals > 0 ? val.toFixed(decimals) : String(Math.round(val));
+    fillEl.style.width = `${Math.max(0, Math.min(100, pct))}%`;
+  }
+
+  function syncAllSliders() {
+    syncSlider(stepsRange, stepsValue, stepsFill, 0);
+    syncSlider(guidanceRange, guidanceValue, guidanceFill, 1);
+  }
+
+  stepsRange.addEventListener("input", () => {
+    syncSlider(stepsRange, stepsValue, stepsFill, 0);
+    saveDraftState();
+  });
+  guidanceRange.addEventListener("input", () => {
+    syncSlider(guidanceRange, guidanceValue, guidanceFill, 1);
+    saveDraftState();
+  });
+  promptInput.addEventListener("input", () => {
+    saveDraftState();
+    updateSubmitState();
   });
 
-  function setError(message) {
-    if (!message) {
-      errorBox.classList.add("hidden");
-      errorBox.textContent = "";
-      return;
-    }
-    errorBox.textContent = message;
-    errorBox.classList.remove("hidden");
-  }
+  document.querySelectorAll(".chip[data-prompt]").forEach((chip) => {
+    chip.addEventListener("click", () => {
+      promptInput.value = chip.getAttribute("data-prompt") || "";
+      promptInput.focus();
+      saveDraftState();
+      updateSubmitState();
+      showToast("Vorlage übernommen", "info");
+    });
+  });
 
-  function setChatError(message) {
-    if (!message) {
-      chatErrorBox.classList.add("hidden");
-      chatErrorBox.textContent = "";
-      return;
-    }
-    chatErrorBox.textContent = message;
-    chatErrorBox.classList.remove("hidden");
-  }
-
-  function setAnimatedBar(fillEl, pct) {
-    if (!fillEl) return;
-    const clamped = Math.max(0, Math.min(100, Math.round(pct)));
-    fillEl.style.width = `${clamped}%`;
-    fillEl.classList.toggle("is-empty", clamped <= 0);
-  }
-
-  function updateSubmitState() {
-    if (batchRunning) {
-      submitBtn.textContent = "Bearbeitung läuft…";
-    } else if (selectedFiles.length > 1) {
-      submitBtn.textContent = `${selectedFiles.length} Bilder nacheinander bearbeiten`;
-    } else {
-      submitBtn.textContent = "Bild bearbeiten";
-    }
-
-    const ready =
-      serverOnline && selectedFiles.length > 0 && promptInput.value.trim().length > 0 && !batchRunning && !uploadingBatch;
-    submitBtn.disabled = !ready;
-    addMoreImagesBtn.disabled = batchRunning || uploadingBatch || selectedFiles.length >= MAX_FILES;
-    clearImagesBtn.disabled = batchRunning || uploadingBatch || selectedFiles.length === 0;
-    if (newSessionBtn) newSessionBtn.disabled = uploadingBatch;
-  }
-
-  /* === 1-Hour Personal Browser Session & Draft Persistence === */
+  /* === Bulletproof 1-Hour Session Persistence === */
   function generateSessionId() {
-    if (window.crypto && typeof window.crypto.getRandomValues === "function") {
-      const bytes = new Uint8Array(16);
+    const bytes = new Uint8Array(16);
+    if (window.crypto && window.crypto.getRandomValues) {
       window.crypto.getRandomValues(bytes);
-      return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+    } else {
+      for (let i = 0; i < bytes.length; i++) bytes[i] = Math.floor(Math.random() * 256);
     }
-    return `${Date.now().toString(16)}${Math.random().toString(16).slice(2)}`.padEnd(32, "0").slice(0, 32);
+    return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
   }
 
-  function readCookieSessionId() {
+  function readCookieSession() {
     try {
-      const parts = document.cookie ? document.cookie.split(";") : [];
-      for (const part of parts) {
-        const [k, v] = part.trim().split("=");
-        if (k === SESSION_COOKIE_NAME && v && /^[a-f0-9]{16,64}$/i.test(v)) {
-          return v;
-        }
-      }
+      const m = document.cookie.match(new RegExp(`(?:^|;\\s*)${SESSION_COOKIE_NAME}=([^;]+)`));
+      if (!m || !m[1]) return null;
+      const raw = decodeURIComponent(m[1]).trim();
+      const [idPart, expPart] = raw.split(".");
+      if (!idPart || !/^[a-f0-9]{16,64}$/i.test(idPart)) return null;
+      const expiresAt = Number(expPart) || (Date.now() + SESSION_TTL_MS);
+      if (expiresAt <= Date.now()) return null;
+      return {
+        id: idPart.toLowerCase(),
+        createdAt: Math.max(0, expiresAt - SESSION_TTL_MS),
+        expiresAt,
+      };
     } catch {
-      // Ignore cookie access errors
+      return null;
     }
-    return "";
   }
 
-  function writeCookieSessionId(sessionId, expiresAt) {
+  function writeCookieSession(session) {
+    if (!session) return;
     try {
-      const maxAge = Math.max(60, Math.floor((expiresAt - Date.now()) / 1000));
-      document.cookie = `${SESSION_COOKIE_NAME}=${sessionId}; Max-Age=${maxAge}; SameSite=Lax; path=/`;
+      const maxAge = Math.max(60, Math.floor((session.expiresAt - Date.now()) / 1000));
+      const val = encodeURIComponent(`${session.id}.${Math.round(session.expiresAt)}`);
+      document.cookie = `${SESSION_COOKIE_NAME}=${val}; Max-Age=${maxAge}; SameSite=Lax; path=/`;
     } catch {
       // Ignore cookie write errors
     }
@@ -574,6 +281,7 @@
     resultSeq = 0;
     knownResultJobIds.clear();
     fetchingResultJobIds.clear();
+    hasPendingHydration = false;
     clearLocalBeforeUrls();
     renderResultsGallery();
   }
@@ -581,17 +289,19 @@
   function saveDraftState() {
     if (!currentSession) return;
     try {
-      const payload = {
-        sessionId: currentSession.id,
-        prompt: promptInput.value,
-        steps: stepsRange.value,
-        guidance: guidanceRange.value,
-        chatHistory: chatHistory.slice(-20),
-        chatThinkingEnabled,
-      };
-      localStorage.setItem(DRAFT_STORAGE_KEY, JSON.stringify(payload));
+      localStorage.setItem(
+        DRAFT_STORAGE_KEY,
+        JSON.stringify({
+          sessionId: currentSession.id,
+          prompt: promptInput.value,
+          steps: stepsRange.value,
+          guidance: guidanceRange.value,
+          chatHistory: chatHistory.slice(-24),
+          chatThinkingEnabled,
+        }),
+      );
     } catch {
-      // Ignore storage quota errors
+      // Ignore quota errors
     }
   }
 
@@ -611,8 +321,9 @@
     setChatError("");
     chatMessages.innerHTML = `
       <div class="chat-welcome">
-        <p><strong>Temporärer Chat gestartet.</strong></p>
-        <p>Bleibt für deine 1-Stunden-Sitzung lokal in deinem Browser und wird danach automatisch gelöscht.</p>
+        <div class="welcome-rule" aria-hidden="true"></div>
+        <p class="welcome-title">Privater KI-Chat</p>
+        <p class="welcome-sub">Bleibt für deine 1-Stunden-Sitzung im Browser gespeichert. Beim ersten Absenden wird das Sprachmodell automatisch gestartet – mit Live-Timer und Fortschrittsbalken.</p>
       </div>
     `;
   }
@@ -633,7 +344,7 @@
             Number(parsed.expiresAt) > now
           ) {
             candidate = {
-              id: parsed.id,
+              id: parsed.id.toLowerCase(),
               createdAt: Number(parsed.createdAt) || now,
               expiresAt: Number(parsed.expiresAt),
             };
@@ -644,14 +355,7 @@
       }
 
       if (!candidate) {
-        const cookieSid = readCookieSessionId();
-        if (cookieSid) {
-          candidate = {
-            id: cookieSid,
-            createdAt: now,
-            expiresAt: now + SESSION_TTL_MS,
-          };
-        }
+        candidate = readCookieSession();
       }
     }
 
@@ -666,14 +370,12 @@
       try {
         localStorage.removeItem(DRAFT_STORAGE_KEY);
       } catch {
-        // Ignore storage errors
+        // Ignore
       }
       if (progressState && idleState) {
-        progressState.classList.remove("is-active");
         progressState.classList.add("hidden");
         idleState.classList.remove("hidden");
       }
-
       candidate = {
         id: generateSessionId(),
         createdAt: now,
@@ -688,9 +390,9 @@
     try {
       localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(currentSession));
     } catch {
-      // Ignore storage errors
+      // Ignore
     }
-    writeCookieSessionId(currentSession.id, currentSession.expiresAt);
+    writeCookieSession(currentSession);
     updateSessionTimerDisplay();
     updateSubmitState();
     return currentSession;
@@ -716,13 +418,9 @@
       if (typeof parsed.prompt === "string" && parsed.prompt.length > 0) {
         promptInput.value = parsed.prompt;
       }
-      if (parsed.steps !== undefined) {
-        stepsRange.value = String(parsed.steps);
-      }
-      if (parsed.guidance !== undefined) {
-        guidanceRange.value = String(parsed.guidance);
-      }
-      sliderSyncFns.forEach((fn) => fn());
+      if (parsed.steps !== undefined) stepsRange.value = String(parsed.steps);
+      if (parsed.guidance !== undefined) guidanceRange.value = String(parsed.guidance);
+      syncAllSliders();
 
       if (typeof parsed.chatThinkingEnabled === "boolean") {
         chatThinkingEnabled = parsed.chatThinkingEnabled;
@@ -749,9 +447,95 @@
     }
   }
 
+  if (newSessionBtn) {
+    newSessionBtn.addEventListener("click", async () => {
+      const oldSid = currentSession?.id;
+      loadOrCreateSession({ forceNew: true, showRotateToast: true });
+      if (apiUrl && oldSid) {
+        fetch(`${apiUrl}/api/sessions/${encodeURIComponent(oldSid)}/jobs`, { method: "DELETE" }).catch(() => null);
+      }
+    });
+  }
+
+  /* === Live Chat Model Loading Banner (Timer + Progress Bar) === */
+  function renderChatLoadingBanner() {
+    if (!chatLoadingBanner || !chatLoadState) return;
+    const elapsedSec = Math.max(0, chatLoadState.elapsed + (Date.now() - chatLoadState.syncedAt) / 1000);
+    const totalEst = Math.max(45, chatLoadState.totalEst || 185);
+    const etaSec = Math.max(0, totalEst - elapsedSec);
+    const smoothPct = elapsedSec < totalEst
+      ? Math.max(chatLoadState.progress, Math.round(4 + (elapsedSec / totalEst) * 88))
+      : Math.min(96, Math.max(chatLoadState.progress, Math.round(92 + Math.min(4, (elapsedSec - totalEst) / 25))));
+
+    chatLoadingBanner.classList.remove("hidden");
+    if (chatLoadingTitle) chatLoadingTitle.textContent = "Achtung: Chat-Modell startet";
+    if (chatLoadingPct) chatLoadingPct.textContent = `${smoothPct}%`;
+    if (chatLoadingFill) chatLoadingFill.style.width = `${Math.max(4, smoothPct)}%`;
+    if (chatLoadingTimer) {
+      chatLoadingTimer.textContent =
+        etaSec > 0
+          ? `noch ca. ${formatDuration(etaSec)} Min • ${formatDuration(elapsedSec)}`
+          : `fast fertig • ${formatDuration(elapsedSec)}`;
+    }
+  }
+
+  function showChatLoadingBanner(info) {
+    chatLoadState = {
+      elapsed: Number(info?.elapsed) || 0,
+      eta: Number(info?.eta) || 185,
+      totalEst: Number(info?.total_est) || 185,
+      progress: Math.max(3, Math.min(98, Number(info?.progress) || 4)),
+      syncedAt: Date.now(),
+    };
+    renderChatLoadingBanner();
+    if (!chatLoadingTickTimer) {
+      chatLoadingTickTimer = setInterval(renderChatLoadingBanner, 1000);
+    }
+  }
+
+  function hideChatLoadingBanner() {
+    if (chatLoadingTickTimer) {
+      clearInterval(chatLoadingTickTimer);
+      chatLoadingTickTimer = null;
+    }
+    chatLoadState = null;
+    if (chatLoadingBanner) chatLoadingBanner.classList.add("hidden");
+  }
+
+  /* === Status, Meters & Mode Toggle === */
+  function updateThinkingToggleUi() {
+    if (!chatThinkingBtn) return;
+    chatThinkingBtn.classList.toggle("is-thinking", chatThinkingEnabled);
+    chatThinkingBtn.classList.toggle("is-fast", !chatThinkingEnabled);
+    chatThinkingBtn.setAttribute("aria-pressed", String(chatThinkingEnabled));
+    if (chatThinkingEnabled) {
+      chatThinkingBtn.textContent = "Denk-Modus";
+      chatThinkingBtn.title = "Denk-Modus aktiv: KI denkt vor der Antwort nach. Klicken für Schnellmodus.";
+    } else {
+      chatThinkingBtn.textContent = "Schnellmodus";
+      chatThinkingBtn.title = "Schnellmodus aktiv: Direkte Antwort ohne Nachdenken. Klicken für Denk-Modus.";
+    }
+  }
+
+  if (chatThinkingBtn) {
+    chatThinkingBtn.addEventListener("click", () => {
+      if (chatStreaming) return;
+      chatThinkingEnabled = !chatThinkingEnabled;
+      updateThinkingToggleUi();
+      saveDraftState();
+      showToast(chatThinkingEnabled ? "Denk-Modus aktiviert" : "Schnellmodus aktiviert", "info");
+    });
+  }
+
   function updateChatSendState() {
     const ready = Boolean(apiUrl) && !chatStreaming && chatInput.value.trim().length > 0;
     sendChatBtn.disabled = !ready;
+  }
+
+  function updateSubmitState() {
+    const hasFiles = selectedFiles.length > 0;
+    const hasPrompt = promptInput.value.trim().length > 0;
+    submitBtn.disabled = !serverOnline || !hasFiles || !hasPrompt || batchRunning || uploadingBatch;
   }
 
   function setStatus(mode, text) {
@@ -770,41 +554,10 @@
     }
     const clamped = Math.max(0, Math.min(100, Math.round(pct)));
     fillEl.style.width = `${Math.max(5, clamped)}%`;
-    if (clamped >= 85) {
-      fillEl.classList.add("meter-high");
-    } else if (clamped >= 65) {
-      fillEl.classList.add("meter-mid");
-    } else {
-      fillEl.classList.add("meter-low");
-    }
+    if (clamped >= 85) fillEl.classList.add("meter-high");
+    else if (clamped >= 65) fillEl.classList.add("meter-mid");
+    else fillEl.classList.add("meter-low");
     meterEl.setAttribute("aria-valuenow", String(clamped));
-  }
-
-  function updateThinkingToggleUi() {
-    if (!chatThinkingBtn) return;
-    chatThinkingBtn.classList.toggle("is-thinking", chatThinkingEnabled);
-    chatThinkingBtn.classList.toggle("is-fast", !chatThinkingEnabled);
-    chatThinkingBtn.setAttribute("aria-pressed", String(chatThinkingEnabled));
-    if (chatThinkingEnabled) {
-      chatThinkingBtn.textContent = "🧠 Denk-Modus";
-      chatThinkingBtn.title = "Denk-Modus aktiv: KI denkt vor der Antwort nach. Klicken für Schnellmodus.";
-    } else {
-      chatThinkingBtn.textContent = "⚡ Schnellmodus";
-      chatThinkingBtn.title = "Schnellmodus aktiv: Direkte Antwort ohne Nachdenken. Klicken für Denk-Modus.";
-    }
-  }
-
-  if (chatThinkingBtn) {
-    chatThinkingBtn.addEventListener("click", () => {
-      if (chatStreaming) return;
-      chatThinkingEnabled = !chatThinkingEnabled;
-      updateThinkingToggleUi();
-      saveDraftState();
-      showToast(
-        chatThinkingEnabled ? "🧠 Denk-Modus aktiviert" : "⚡ Schnellmodus aktiviert",
-        "info",
-      );
-    });
   }
 
   function updateLoadDisplay(info) {
@@ -814,6 +567,7 @@
       setMeter(chatRamMeter, chatRamBarFill, null);
       setMeter(chatVramMeter, chatVramBarFill, null);
       chatModePill.textContent = "Offline";
+      if (!chatStreaming) hideChatLoadingBanner();
       return;
     }
     setMeter(ramMeter, ramBarFill, info.ram_percent);
@@ -821,17 +575,24 @@
     setMeter(chatRamMeter, chatRamBarFill, info.ram_percent);
     setMeter(chatVramMeter, chatVramBarFill, info.vram_percent);
 
-    if (!info.chat_ready) {
-      chatModePill.textContent = "Chat startet…";
-    } else if (info.chat_mode === "ram") {
-      chatModePill.textContent = "RAM-Ausweichmodus";
-    } else if (info.chat_mode === "ondemand") {
-      chatModePill.textContent = "Bereit (On-Demand)";
+    if (info.chat_loading) {
+      chatModePill.textContent = "Startet…";
+      showChatLoadingBanner({
+        elapsed: info.chat_load_elapsed,
+        eta: info.chat_load_eta,
+        total_est: info.chat_load_total_est,
+        progress: info.chat_load_progress,
+      });
     } else {
-      chatModePill.textContent = "Bereit";
+      if (!chatStreaming) hideChatLoadingBanner();
+      if (!info.chat_ready) chatModePill.textContent = "Startet…";
+      else if (info.chat_mode === "ram") chatModePill.textContent = "Bild aktiv";
+      else if (info.chat_mode === "ondemand") chatModePill.textContent = "Auf Abruf";
+      else chatModePill.textContent = "Bereit";
     }
   }
 
+  /* === Multi-Source Server Config & Adaptive Polling === */
   async function loadServerConfig({ allowGithubApiFallback = false } = {}) {
     const bust = Date.now();
     const fetchTasks = [
@@ -869,7 +630,6 @@
 
     const results = await Promise.allSettled(fetchTasks);
     const byUrl = new Map();
-
     for (const res of results) {
       if (res.status !== "fulfilled" || !res.value) continue;
       const rawUrl = String(res.value.apiUrl || "").trim().replace(/\/+$/, "");
@@ -881,7 +641,6 @@
         byUrl.set(rawUrl, { apiUrl: rawUrl, updatedAt, ts });
       }
     }
-
     return Array.from(byUrl.values()).sort((a, b) => b.ts - a.ts);
   }
 
@@ -906,50 +665,45 @@
       healthPollTimer = null;
     }
     const delayMs = serverOnline ? 15000 : 5000;
-    healthPollTimer = setTimeout(() => {
-      checkHealth();
-    }, delayMs);
+    healthPollTimer = setTimeout(() => checkHealth(), delayMs);
   }
 
   async function checkHealth() {
     if (healthCheckInFlight) return;
     healthCheckInFlight = true;
+    const wasOnline = serverOnline;
 
     try {
       const candidates = await loadServerConfig({ allowGithubApiFallback: false });
       if (apiUrl && !candidates.some((c) => c.apiUrl === apiUrl)) {
         candidates.push({ apiUrl, updatedAt: "", ts: -1 });
       }
-
       if (candidates.length === 0) {
-        const fallbackCandidates = await loadServerConfig({ allowGithubApiFallback: true });
-        for (const fc of fallbackCandidates) {
-          if (!candidates.some((c) => c.apiUrl === fc.apiUrl)) {
-            candidates.push(fc);
-          }
+        const fb = await loadServerConfig({ allowGithubApiFallback: true });
+        for (const item of fb) {
+          if (!candidates.some((c) => c.apiUrl === item.apiUrl)) candidates.push(item);
         }
       }
 
-      const testedUrls = new Set();
+      const tested = new Set();
       let matched = null;
       let info = null;
-
       for (const cand of candidates) {
-        testedUrls.add(cand.apiUrl);
+        tested.add(cand.apiUrl);
         try {
           info = await probeHealthUrl(cand.apiUrl, 8000);
           matched = cand;
           break;
         } catch {
-          // Try next candidate URL
+          // Try next URL
         }
       }
 
       if (!matched) {
-        const fallbackCandidates = await loadServerConfig({ allowGithubApiFallback: true });
-        for (const cand of fallbackCandidates) {
-          if (testedUrls.has(cand.apiUrl)) continue;
-          testedUrls.add(cand.apiUrl);
+        const fb = await loadServerConfig({ allowGithubApiFallback: true });
+        for (const cand of fb) {
+          if (tested.has(cand.apiUrl)) continue;
+          tested.add(cand.apiUrl);
           try {
             info = await probeHealthUrl(cand.apiUrl, 8000);
             matched = cand;
@@ -963,7 +717,7 @@
       if (matched && info) {
         apiUrl = matched.apiUrl;
         if (matched.updatedAt) {
-          footerInfo.textContent = `Status aktualisiert: ${new Date(matched.updatedAt).toLocaleString("de-DE")}`;
+          footerInfo.textContent = `ATELIER KI • Aktualisiert ${new Date(matched.updatedAt).toLocaleString("de-DE")}`;
         }
         chatReady = Boolean(info.chat_ready);
         updateLoadDisplay(info);
@@ -971,26 +725,22 @@
         if (info.comfyui_ready) {
           serverOnline = true;
           if (info.prewarming) {
-            setStatus("status-online", "Server Online • Modell wärmt vor…");
+            setStatus("status-online", "Online • Modell lädt vor…");
           } else {
-            const qText = info.queue_length > 0 ? ` • Warteschlange: ${info.queue_length}` : "";
+            const qText = info.queue_length > 0 ? ` • ${info.queue_length} aktiv` : "";
             setStatus("status-online", `Server Online${qText}`);
           }
-          if (!initialSessionSyncDone) {
-            initialSessionSyncDone = true;
-            syncSessionFromServer({ isInitialSync: true });
+          if (!initialSessionSyncDone || !wasOnline || hasPendingHydration) {
+            syncSessionFromServer({ isInitialSync: !initialSessionSyncDone });
           }
         } else {
           serverOnline = false;
           setStatus("status-checking", "Server startet noch…");
         }
       } else {
-        if (candidates[0]?.updatedAt) {
-          footerInfo.textContent = `Status aktualisiert: ${new Date(candidates[0].updatedAt).toLocaleString("de-DE")}`;
-        }
         serverOnline = false;
         chatReady = false;
-        setStatus("status-offline", "Server aktuell Offline");
+        setStatus("status-offline", "Server Offline");
         updateLoadDisplay(null);
       }
     } finally {
@@ -1001,216 +751,11 @@
     }
   }
 
-  /* === Multi-Image Selection (1 to 10) === */
-  function renderSelectedFiles() {
-    selectedThumbs.innerHTML = "";
-    const count = selectedFiles.length;
-    selectedCountBadge.textContent = `${count} / ${MAX_FILES} Bilder`;
-
-    if (count === 0) {
-      dropPlaceholder.classList.remove("hidden");
-      previewWrapper.classList.add("hidden");
-      updateSubmitState();
-      return;
-    }
-
-    dropPlaceholder.classList.add("hidden");
-    previewWrapper.classList.remove("hidden");
-
-    selectedFiles.forEach((entry, index) => {
-      const card = document.createElement("div");
-      card.className = "thumb-item";
-
-      const img = document.createElement("img");
-      img.src = entry.url;
-      img.alt = entry.name;
-
-      const idxBadge = document.createElement("span");
-      idxBadge.className = "thumb-index";
-      idxBadge.textContent = String(index + 1);
-
-      const removeBtn = document.createElement("button");
-      removeBtn.type = "button";
-      removeBtn.className = "thumb-remove";
-      removeBtn.textContent = "×";
-      removeBtn.title = "Bild entfernen";
-      removeBtn.setAttribute("aria-label", `${entry.name} entfernen`);
-      removeBtn.disabled = batchRunning;
-      removeBtn.addEventListener("click", (e) => {
-        e.stopPropagation();
-        if (batchRunning) return;
-        URL.revokeObjectURL(entry.url);
-        selectedFiles = selectedFiles.filter((item) => item.id !== entry.id);
-        renderSelectedFiles();
-      });
-
-      const caption = document.createElement("span");
-      caption.className = "thumb-name";
-      caption.textContent = entry.name;
-
-      card.appendChild(img);
-      card.appendChild(idxBadge);
-      card.appendChild(removeBtn);
-      card.appendChild(caption);
-      selectedThumbs.appendChild(card);
-    });
-
-    updateSubmitState();
-  }
-
-  function addFiles(fileList) {
-    if (batchRunning) return;
-    setError("");
-    const incoming = Array.from(fileList || []);
-    if (!incoming.length) return;
-
-    const warnings = [];
-    let skippedLimit = 0;
-    let addedCount = 0;
-
-    for (const file of incoming) {
-      if (!["image/png", "image/jpeg", "image/webp"].includes(file.type)) {
-        warnings.push(`„${file.name}“ übersprungen (nur PNG, JPG oder WebP).`);
-        continue;
-      }
-      if (file.size > MAX_BYTES) {
-        warnings.push(`„${file.name}“ ist größer als 15 MB.`);
-        continue;
-      }
-      if (selectedFiles.length >= MAX_FILES) {
-        skippedLimit += 1;
-        continue;
-      }
-      fileSeq += 1;
-      addedCount += 1;
-      selectedFiles.push({
-        id: fileSeq,
-        file,
-        name: file.name || `bild_${fileSeq}.png`,
-        url: URL.createObjectURL(file),
-      });
-    }
-
-    if (skippedLimit > 0) {
-      warnings.push(`Maximal ${MAX_FILES} Bilder gleichzeitig möglich (${skippedLimit} übersprungen).`);
-    }
-    if (warnings.length > 0) {
-      setError(warnings[0]);
-      showToast(warnings[0], "warn");
-    } else if (addedCount > 0) {
-      showToast(addedCount === 1 ? "1 Bild hinzugefügt" : `${addedCount} Bilder hinzugefügt`, "info");
-    }
-
-    renderSelectedFiles();
-  }
-
-  function clearAllSelectedFiles() {
-    if (batchRunning) return;
-    selectedFiles.forEach((entry) => URL.revokeObjectURL(entry.url));
-    selectedFiles = [];
-    fileInput.value = "";
-    setError("");
-    renderSelectedFiles();
-  }
-
-  dropZone.addEventListener("click", (e) => {
-    if (batchRunning) return;
-    if (e.target.closest(".thumb-remove") || e.target.closest("button")) return;
-    if (selectedFiles.length === 0) {
-      fileInput.click();
-    }
-  });
-
-  dropZone.addEventListener("keydown", (e) => {
-    if (batchRunning) return;
-    if (e.key === "Enter" || e.key === " ") {
-      e.preventDefault();
-      if (selectedFiles.length < MAX_FILES) fileInput.click();
-    }
-  });
-
-  addMoreImagesBtn.addEventListener("click", (e) => {
-    e.stopPropagation();
-    if (!batchRunning && selectedFiles.length < MAX_FILES) {
-      fileInput.click();
-    }
-  });
-
-  clearImagesBtn.addEventListener("click", (e) => {
-    e.stopPropagation();
-    clearAllSelectedFiles();
-  });
-
-  fileInput.addEventListener("change", () => {
-    if (fileInput.files && fileInput.files.length > 0) {
-      addFiles(fileInput.files);
-    }
-    fileInput.value = "";
-  });
-
-  dropZone.addEventListener("dragover", (e) => {
-    if (batchRunning) return;
-    e.preventDefault();
-    dropZone.classList.add("dragover");
-  });
-
-  dropZone.addEventListener("dragleave", () => {
-    dropZone.classList.remove("dragover");
-  });
-
-  dropZone.addEventListener("drop", (e) => {
-    e.preventDefault();
-    dropZone.classList.remove("dragover");
-    if (batchRunning) return;
-    if (e.dataTransfer?.files?.length) {
-      addFiles(e.dataTransfer.files);
-    }
-  });
-
-  document.querySelectorAll(".chip").forEach((chip) => {
-    chip.addEventListener("click", () => {
-      promptInput.value = chip.dataset.prompt || "";
-      promptInput.classList.remove("prompt-flash");
-      void promptInput.offsetWidth;
-      promptInput.classList.add("prompt-flash");
-      chip.classList.add("is-selected");
-      setTimeout(() => chip.classList.remove("is-selected"), 420);
-      updateSubmitState();
-      saveDraftState();
-      promptInput.focus();
-    });
-  });
-
-  promptInput.addEventListener("input", () => {
-    updateSubmitState();
-    saveDraftState();
-  });
-  stepsRange.addEventListener("change", saveDraftState);
-  guidanceRange.addEventListener("change", saveDraftState);
-
-  if (newSessionBtn) {
-    newSessionBtn.addEventListener("click", async () => {
-      if (uploadingBatch) return;
-      const oldSid = currentSession?.id || "";
-      loadOrCreateSession({ forceNew: true, showRotateToast: true });
-      promptInput.value = "";
-      saveDraftState();
-      updateSubmitState();
-      if (apiUrl && oldSid) {
-        try {
-          await fetch(`${apiUrl}/api/sessions/${oldSid}/jobs`, { method: "DELETE" });
-        } catch {
-          // Best-effort cleanup
-        }
-      }
-    });
-  }
-
   refreshStatusBtn.addEventListener("click", () => {
     refreshStatusBtn.classList.remove("is-spinning");
     void refreshStatusBtn.offsetWidth;
     refreshStatusBtn.classList.add("is-spinning");
-    setStatus("status-checking", "Prüfe Server-Status…");
+    setStatus("status-checking", "Prüfe Server…");
     checkHealth();
   });
 
@@ -1222,10 +767,160 @@
     }
   }
 
-  /* === Results Gallery === */
+  /* === Multi-Image Selection (1 to 10) === */
+  function renderSelectedFiles() {
+    selectedThumbs.innerHTML = "";
+    const count = selectedFiles.length;
+    selectedCountBadge.textContent = `${count} / ${MAX_FILES}`;
+    if (count === 0) {
+      dropPlaceholder.classList.remove("hidden");
+      previewWrapper.classList.add("hidden");
+      updateSubmitState();
+      return;
+    }
+    dropPlaceholder.classList.add("hidden");
+    previewWrapper.classList.remove("hidden");
+
+    selectedFiles.forEach((entry, idx) => {
+      const card = document.createElement("div");
+      card.className = "thumb-item";
+
+      const img = document.createElement("img");
+      img.src = entry.url;
+      img.alt = entry.name;
+
+      const idxEl = document.createElement("span");
+      idxEl.className = "thumb-index";
+      idxEl.textContent = String(idx + 1);
+
+      const rmBtn = document.createElement("button");
+      rmBtn.type = "button";
+      rmBtn.className = "thumb-remove";
+      rmBtn.textContent = "×";
+      rmBtn.setAttribute("aria-label", `${entry.name} entfernen`);
+      rmBtn.disabled = batchRunning;
+      rmBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        if (batchRunning) return;
+        URL.revokeObjectURL(entry.url);
+        selectedFiles = selectedFiles.filter((f) => f.id !== entry.id);
+        renderSelectedFiles();
+      });
+
+      const cap = document.createElement("span");
+      cap.className = "thumb-name";
+      cap.textContent = entry.name;
+
+      card.append(img, idxEl, rmBtn, cap);
+      selectedThumbs.appendChild(card);
+    });
+    updateSubmitState();
+  }
+
+  function addFiles(fileList) {
+    if (batchRunning) return;
+    setError("");
+    const incoming = Array.from(fileList || []);
+    if (!incoming.length) return;
+    const warnings = [];
+    let skipped = 0;
+
+    for (const file of incoming) {
+      if (!["image/png", "image/jpeg", "image/webp"].includes(file.type)) {
+        warnings.push(`„${file.name}“ übersprungen (nur PNG/JPG/WebP).`);
+        continue;
+      }
+      if (file.size > MAX_BYTES) {
+        warnings.push(`„${file.name}“ ist größer als 15 MB.`);
+        continue;
+      }
+      if (selectedFiles.length >= MAX_FILES) {
+        skipped += 1;
+        continue;
+      }
+      selectedFiles.push({
+        id: ++fileSeq,
+        file,
+        name: file.name || "bild.png",
+        url: URL.createObjectURL(file),
+      });
+    }
+    if (skipped > 0) warnings.push(`Maximal ${MAX_FILES} Bilder gleichzeitig.`);
+    if (warnings.length > 0) setError(warnings.join(" "));
+    renderSelectedFiles();
+  }
+
+  dropZone.addEventListener("click", (e) => {
+    if (batchRunning || e.target.closest("button")) return;
+    fileInput.click();
+  });
+  dropZone.addEventListener("keydown", (e) => {
+    if ((e.key === "Enter" || e.key === " ") && !batchRunning) {
+      e.preventDefault();
+      fileInput.click();
+    }
+  });
+  addMoreImagesBtn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    if (!batchRunning) fileInput.click();
+  });
+  clearImagesBtn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    if (batchRunning) return;
+    selectedFiles.forEach((f) => URL.revokeObjectURL(f.url));
+    selectedFiles = [];
+    renderSelectedFiles();
+  });
+  fileInput.addEventListener("change", () => {
+    if (fileInput.files) addFiles(fileInput.files);
+    fileInput.value = "";
+  });
+  ["dragenter", "dragover"].forEach((evtName) => {
+    dropZone.addEventListener(evtName, (e) => {
+      e.preventDefault();
+      if (!batchRunning) dropZone.classList.add("is-dragover");
+    });
+  });
+  ["dragleave", "drop"].forEach((evtName) => {
+    dropZone.addEventListener(evtName, (e) => {
+      e.preventDefault();
+      dropZone.classList.remove("is-dragover");
+    });
+  });
+  dropZone.addEventListener("drop", (e) => {
+    if (e.dataTransfer?.files) addFiles(e.dataTransfer.files);
+  });
+
+  /* === Results Gallery with Interactive Before/After Slider === */
   function safeDownloadName(seq, originalName) {
     const stem = (originalName || "bild").replace(/\.[^.]+$/, "").replace(/[^a-zA-Z0-9_-]+/g, "_");
-    return `ki_bearbeitet_${seq}_${stem.slice(0, 28) || "bild"}.png`;
+    return `atelier_ki_${seq}_${stem.slice(0, 28) || "bild"}.png`;
+  }
+
+  function attachBeforeAfterDrag(containerEl, afterWrapEl, dividerEl, handleEl) {
+    let dragging = false;
+    function setSplit(clientX) {
+      const rect = containerEl.getBoundingClientRect();
+      if (rect.width <= 0) return;
+      const pct = Math.max(0, Math.min(100, ((clientX - rect.left) / rect.width) * 100));
+      afterWrapEl.style.clipPath = `inset(0 0 0 ${pct}%)`;
+      dividerEl.style.left = `${pct}%`;
+      handleEl.style.left = `${pct}%`;
+    }
+    containerEl.addEventListener("pointerdown", (e) => {
+      dragging = true;
+      containerEl.setPointerCapture(e.pointerId);
+      setSplit(e.clientX);
+    });
+    containerEl.addEventListener("pointermove", (e) => {
+      if (!dragging) return;
+      setSplit(e.clientX);
+    });
+    ["pointerup", "pointercancel"].forEach((ev) => {
+      containerEl.addEventListener(ev, () => {
+        dragging = false;
+      });
+    });
   }
 
   function renderResultsGallery() {
@@ -1241,7 +936,7 @@
     resultsSection.classList.remove("hidden");
     resultsCountBadge.textContent = `${count} fertig`;
     if (count >= 2) {
-      downloadAllBtn.textContent = `Alle herunterladen (${count})`;
+      downloadAllBtn.textContent = `Alle laden (${count})`;
       downloadAllBtn.classList.remove("hidden");
     } else {
       downloadAllBtn.classList.add("hidden");
@@ -1249,62 +944,66 @@
 
     for (const res of completedResults) {
       const card = document.createElement("article");
-      card.className = "result-item-card";
+      card.className = "result-card";
 
       const head = document.createElement("div");
-      head.className = "result-item-head";
-
+      head.className = "result-head";
       const badge = document.createElement("span");
-      badge.className = "value-tag";
-      badge.textContent = `Bild #${res.seq}`;
-
+      badge.className = "tag mono";
+      badge.textContent = `#${String(res.seq).padStart(2, "0")}`;
       const nameEl = document.createElement("span");
-      nameEl.className = "result-item-name";
+      nameEl.className = "result-name";
       nameEl.textContent = res.name;
-
-      head.appendChild(badge);
-      head.appendChild(nameEl);
+      head.append(badge, nameEl);
 
       const compare = document.createElement("div");
-      compare.className = "compare-grid";
+      compare.className = "ba-compare";
 
-      const beforeFig = document.createElement("figure");
-      beforeFig.className = "compare-item";
-      const beforeCap = document.createElement("figcaption");
-      beforeCap.textContent = "Vorher";
       const beforeImg = document.createElement("img");
+      beforeImg.className = "ba-img";
       beforeImg.src = res.beforeUrl;
-      beforeImg.alt = `Originalbild ${res.name}`;
-      beforeImg.addEventListener("click", () => openLightbox(res.beforeUrl, `Vorher • ${res.name}`));
-      beforeFig.appendChild(beforeCap);
-      beforeFig.appendChild(beforeImg);
+      beforeImg.alt = `Vorher ${res.name}`;
 
-      const afterFig = document.createElement("figure");
-      afterFig.className = "compare-item";
-      const afterCap = document.createElement("figcaption");
-      afterCap.textContent = "Nachher (KI)";
+      const afterWrap = document.createElement("div");
+      afterWrap.className = "ba-after-wrap";
       const afterImg = document.createElement("img");
+      afterImg.className = "ba-img";
       afterImg.src = res.afterUrl;
-      afterImg.alt = `Bearbeitetes Bild ${res.name}`;
-      afterImg.addEventListener("click", () => openLightbox(res.afterUrl, `Nachher (KI) • ${res.name}`));
-      afterFig.appendChild(afterCap);
-      afterFig.appendChild(afterImg);
+      afterImg.alt = `Nachher ${res.name}`;
+      afterWrap.appendChild(afterImg);
 
-      compare.appendChild(beforeFig);
-      compare.appendChild(afterFig);
+      const divider = document.createElement("div");
+      divider.className = "ba-divider";
+      const handle = document.createElement("div");
+      handle.className = "ba-handle";
+      handle.textContent = "↔";
 
-      const actions = document.createElement("div");
-      actions.className = "result-actions";
+      const lblLeft = document.createElement("span");
+      lblLeft.className = "ba-label left";
+      lblLeft.textContent = "Vorher";
+      const lblRight = document.createElement("span");
+      lblRight.className = "ba-label right";
+      lblRight.textContent = "Nachher";
+
+      compare.append(beforeImg, afterWrap, divider, handle, lblLeft, lblRight);
+      attachBeforeAfterDrag(compare, afterWrap, divider, handle);
+
+      const footerActions = document.createElement("div");
+      footerActions.className = "result-footer-actions";
       const dl = document.createElement("a");
-      dl.className = "primary-btn download-link";
+      dl.className = "btn-primary";
       dl.href = res.afterUrl;
       dl.download = safeDownloadName(res.seq, res.name);
       dl.textContent = "Herunterladen";
-      actions.appendChild(dl);
 
-      card.appendChild(head);
-      card.appendChild(compare);
-      card.appendChild(actions);
+      const zoomBtn = document.createElement("button");
+      zoomBtn.type = "button";
+      zoomBtn.className = "btn-ghost";
+      zoomBtn.textContent = "Vollbild";
+      zoomBtn.addEventListener("click", () => openLightbox(res.afterUrl, `Nachher • ${res.name}`));
+
+      footerActions.append(dl, zoomBtn);
+      card.append(head, compare, footerActions);
       resultsGrid.appendChild(card);
     }
   }
@@ -1317,7 +1016,10 @@
     fetchingResultJobIds.add(job.job_id);
     try {
       const afterResp = await fetch(`${apiUrl}${job.result_url}`, { cache: "no-store" });
-      if (!afterResp.ok) return false;
+      if (!afterResp.ok) {
+        hasPendingHydration = true;
+        return false;
+      }
       const afterBlob = await afterResp.blob();
 
       let beforeUrl = localBeforeMap.get(job.job_id) || "";
@@ -1326,17 +1028,13 @@
       } else if (job.input_url) {
         try {
           const beforeResp = await fetch(`${apiUrl}${job.input_url}`, { cache: "no-store" });
-          if (beforeResp.ok) {
-            beforeUrl = URL.createObjectURL(await beforeResp.blob());
-          }
+          if (beforeResp.ok) beforeUrl = URL.createObjectURL(await beforeResp.blob());
         } catch {
           beforeUrl = "";
         }
       }
       const afterUrl = URL.createObjectURL(afterBlob);
-      if (!beforeUrl) {
-        beforeUrl = URL.createObjectURL(afterBlob);
-      }
+      if (!beforeUrl) beforeUrl = URL.createObjectURL(afterBlob);
 
       if (!currentSession || currentSession.id !== sessionIdAtStart || knownResultJobIds.has(job.job_id)) {
         URL.revokeObjectURL(beforeUrl);
@@ -1356,9 +1054,7 @@
       });
 
       completedResults.sort((a, b) => a.createdAt - b.createdAt);
-      completedResults.forEach((item, idx) => {
-        item.seq = idx + 1;
-      });
+      completedResults.forEach((item, idx) => { item.seq = idx + 1; });
       resultSeq = completedResults.length;
 
       while (completedResults.length > MAX_RESULTS) {
@@ -1371,11 +1067,11 @@
 
       renderResultsGallery();
       if (!silentRestore) {
-        triggerCelebrationBurst();
-        showToast(`✨ Bild #${completedResults.length} ist fertig!`, "success");
+        showToast(`Bild #${completedResults.length} ist fertig`, "success");
       }
       return true;
     } catch {
+      hasPendingHydration = true;
       return false;
     } finally {
       fetchingResultJobIds.delete(job.job_id);
@@ -1383,7 +1079,7 @@
   }
 
   downloadAllBtn.addEventListener("click", () => {
-    showToast(`Lade ${completedResults.length} Bilder herunter…`, "info");
+    showToast(`Lade ${completedResults.length} Bilder…`, "info");
     completedResults.forEach((res, idx) => {
       setTimeout(() => {
         const a = document.createElement("a");
@@ -1400,11 +1096,7 @@
     clearResultsState();
     const sid = currentSession?.id;
     if (apiUrl && sid) {
-      try {
-        await fetch(`${apiUrl}/api/sessions/${sid}/jobs`, { method: "DELETE" });
-      } catch {
-        // Ignore network errors on cleanup
-      }
+      fetch(`${apiUrl}/api/sessions/${encodeURIComponent(sid)}/jobs`, { method: "DELETE" }).catch(() => null);
     }
   });
 
@@ -1418,9 +1110,7 @@
 
   function startSessionPolling() {
     if (sessionPollTimer) return;
-    sessionPollTimer = setInterval(() => {
-      syncSessionFromServer({ isInitialSync: false });
-    }, 1200);
+    sessionPollTimer = setInterval(() => syncSessionFromServer({ isInitialSync: false }), 1300);
   }
 
   function renderBatchChips(batchItems) {
@@ -1431,25 +1121,17 @@
     }
     batchQueueList.classList.remove("hidden");
     batchQueueList.innerHTML = "";
-
-    const statusIcons = {
-      queued: "⏳",
-      processing: "⚡",
-      completed: "✅",
-      failed: "❌",
-      cancelled: "⏹",
-    };
-
+    const labels = { queued: "Wartet", processing: "Läuft", completed: "Fertig", failed: "Fehler", cancelled: "Stopp" };
     batchItems.forEach((item, idx) => {
       const chip = document.createElement("span");
       chip.className = `batch-chip is-${item.status}`;
-      const icon = document.createElement("span");
-      icon.textContent = `${statusIcons[item.status] || "•"} #${idx + 1}`;
+      const num = document.createElement("span");
+      num.className = "mono";
+      num.textContent = `#${idx + 1} ${labels[item.status] || ""}`.trim();
       const name = document.createElement("span");
       name.className = "batch-chip-name";
       name.textContent = item.name;
-      chip.appendChild(icon);
-      chip.appendChild(name);
+      chip.append(num, name);
       batchQueueList.appendChild(chip);
     });
   }
@@ -1461,16 +1143,15 @@
     }
     batchOverallBlock.classList.remove("hidden");
     const total = batchItems.length;
-    const finishedCount = batchItems.filter((it) => ["completed", "failed", "cancelled"].includes(it.status)).length;
+    const finished = batchItems.filter((it) => ["completed", "failed", "cancelled"].includes(it.status)).length;
     const partial =
       activeIndex >= 0 && activeIndex < total && batchItems[activeIndex].status === "processing"
         ? activeItemPct / 100
         : 0;
-    const overallPct = Math.min(100, Math.round(((finishedCount + partial) / total) * 100));
-
-    batchOverallLabel.textContent = `Stapel: Bild ${Math.min(finishedCount + 1, total)} von ${total}`;
-    batchOverallPercent.textContent = `${overallPct}%`;
-    setAnimatedBar(batchProgressFill, overallPct);
+    const pct = Math.min(100, Math.round(((finished + partial) / total) * 100));
+    batchOverallLabel.textContent = `Stapel ${Math.min(finished + 1, total)} von ${total}`;
+    batchOverallPercent.textContent = `${pct}%`;
+    setAnimatedBar(batchProgressFill, pct);
   }
 
   async function syncSessionFromServer({ isInitialSync = false } = {}) {
@@ -1478,26 +1159,30 @@
     const session = ensureActiveSession({ showRotateToast: !isInitialSync });
     syncInFlight = true;
     try {
-      const resp = await fetch(`${apiUrl}/api/sessions/${session.id}/jobs`, { cache: "no-store" });
+      const resp = await fetch(`${apiUrl}/api/sessions/${encodeURIComponent(session.id)}/jobs`, { cache: "no-store" });
       if (!resp.ok) return;
       const data = await parseJsonSafe(resp);
       const serverJobs = Array.isArray(data?.jobs) ? data.jobs : [];
       latestSessionJobs = serverJobs;
+      initialSessionSyncDone = true;
 
       const completedToFetch = serverJobs.filter(
         (j) => j.status === "completed" && !knownResultJobIds.has(j.job_id) && !fetchingResultJobIds.has(j.job_id),
       );
       if (completedToFetch.length > 0) {
+        hasPendingHydration = false;
         const results = await Promise.all(
           completedToFetch.map((job) => hydrateCompletedJob(job, { silentRestore: isInitialSync })),
         );
-        const restoredCount = results.filter(Boolean).length;
-        if (isInitialSync && restoredCount > 0) {
+        const restored = results.filter(Boolean).length;
+        if (isInitialSync && restored > 0) {
           showToast(
-            `${restoredCount === 1 ? "1 gespeichertes Bild" : `${restoredCount} gespeicherte Bilder`} aus deiner 1-Std.-Sitzung wiederhergestellt`,
+            `${restored === 1 ? "1 Bild" : `${restored} Bilder`} aus deiner 1-Std.-Sitzung wiederhergestellt`,
             "success",
           );
         }
+      } else {
+        hasPendingHydration = false;
       }
 
       if (uploadingBatch) return;
@@ -1508,7 +1193,6 @@
         batchRunning = true;
         idleState.classList.add("hidden");
         progressState.classList.remove("hidden");
-        progressState.classList.add("is-active");
 
         const waveAnchor = Number(activeJobs[0].created_at) || 0;
         const waveJobs = serverJobs.filter(
@@ -1517,39 +1201,33 @@
             j.status === "processing" ||
             (Number(j.created_at) || 0) >= waveAnchor - 45,
         );
-        const batchItems = waveJobs.map((j) => ({
-          name: j.original_name || "bild.png",
-          status: j.status,
-        }));
+        const batchItems = waveJobs.map((j) => ({ name: j.original_name || "bild.png", status: j.status }));
+        const procJob = activeJobs.find((j) => j.status === "processing") || activeJobs[0];
 
-        const processingJob = activeJobs.find((j) => j.status === "processing") || activeJobs[0];
         let activePct = 6;
-        if (processingJob.status === "processing") {
-          activePct = Math.max(4, Math.min(99, processingJob.progress || 4));
+        if (procJob.status === "processing") {
+          activePct = Math.max(4, Math.min(99, procJob.progress || 4));
           progressLabel.textContent =
-            processingJob.total_steps > 0 && processingJob.step > 0
-              ? `Wird gerendert… (Schritt ${processingJob.step}/${processingJob.total_steps})`
-              : processingJob.stage || "Wird gerendert…";
+            procJob.total_steps > 0 && procJob.step > 0
+              ? `Wird gerendert… (Schritt ${procJob.step}/${procJob.total_steps})`
+              : procJob.stage || "Wird gerendert…";
           progressPercent.textContent = `${activePct}%`;
           setAnimatedBar(progressFill, activePct);
-          queueMeta.textContent =
-            "Dein Bild wird gerendert – du kannst das Fenster schließen, alles bleibt 1 Std. erhalten.";
+          queueMeta.textContent = "Dein Bild wird bearbeitet – du kannst die Seite schließen, alles bleibt 1 Std. erhalten.";
         } else {
-          progressLabel.textContent = `Warteschlange: Position #${processingJob.position}`;
+          progressLabel.textContent = `Warteschlange: Position #${procJob.position}`;
           progressPercent.textContent = "Wartet";
           setAnimatedBar(progressFill, 6);
-          queueMeta.textContent =
-            "Du kannst das Fenster schließen oder wechseln – deine Bilder bleiben 1 Stunde in deiner Sitzung.";
+          queueMeta.textContent = "Sitzung bleibt 60 Minuten aktiv – Ergebnisse erscheinen automatisch.";
         }
 
-        const activeWaveIdx = waveJobs.findIndex((j) => j.job_id === processingJob.job_id);
+        const activeIdx = waveJobs.findIndex((j) => j.job_id === procJob.job_id);
         renderBatchChips(batchItems);
-        updateOverallBatchBar(batchItems, activeWaveIdx >= 0 ? activeWaveIdx : 0, activePct);
+        updateOverallBatchBar(batchItems, activeIdx >= 0 ? activeIdx : 0, activePct);
 
         const hasQueued = activeJobs.some((j) => j.status === "queued");
         cancelBatchBtn.disabled = !hasQueued;
-        cancelBatchBtn.textContent = hasQueued ? "Wartende abbrechen" : "Aktuelles Bild läuft…";
-
+        cancelBatchBtn.textContent = hasQueued ? "Wartende abbrechen" : "Bild läuft…";
         if (!wasRunning) {
           renderSelectedFiles();
           updateSubmitState();
@@ -1559,14 +1237,13 @@
         stopSessionPolling();
         if (batchRunning) {
           batchRunning = false;
-          progressState.classList.remove("is-active");
           progressState.classList.add("hidden");
           idleState.classList.remove("hidden");
           cancelBatchBtn.disabled = false;
           cancelBatchBtn.textContent = "Abbrechen";
 
           const recentFailed = serverJobs.filter((j) => j.status === "failed" && j.error);
-          if (recentFailed.length > 0 && isInitialSync === false) {
+          if (recentFailed.length > 0 && !isInitialSync) {
             setError(recentFailed.slice(-2).map((j) => `${j.original_name}: ${j.error}`).join(" | "));
           }
           renderSelectedFiles();
@@ -1575,7 +1252,7 @@
         }
       }
     } catch {
-      // Ignore transient polling hiccups; next poll or visibility wakeup will retry
+      // Retry cleanly on next poll or focus/visibility event
     } finally {
       syncInFlight = false;
     }
@@ -1584,19 +1261,18 @@
   cancelBatchBtn.addEventListener("click", async () => {
     const sid = currentSession?.id;
     if (!apiUrl || !sid || uploadingBatch) return;
-    const queuedJobs = latestSessionJobs.filter((j) => j.status === "queued");
-    if (queuedJobs.length === 0) return;
-
+    const queued = latestSessionJobs.filter((j) => j.status === "queued");
+    if (!queued.length) return;
     cancelBatchBtn.disabled = true;
     cancelBatchBtn.textContent = "Bricht ab…";
     await Promise.all(
-      queuedJobs.map((j) =>
+      queued.map((j) =>
         fetch(`${apiUrl}/api/jobs/${j.job_id}/cancel?session_id=${encodeURIComponent(sid)}`, {
           method: "POST",
         }).catch(() => null),
       ),
     );
-    showToast("Wartende Bilder abgebrochen (aktuelles Bild wird noch beendet).", "warn");
+    showToast("Wartende Bilder abgebrochen", "warn");
     syncSessionFromServer({ isInitialSync: false });
   });
 
@@ -1609,11 +1285,7 @@
     const stepsVal = stepsRange.value;
     const guidanceVal = guidanceRange.value;
     const filesToQueue = [...selectedFiles];
-    const batchItems = filesToQueue.map((entry) => ({
-      file: entry.file,
-      name: entry.name,
-      status: "queued",
-    }));
+    const batchItems = filesToQueue.map((entry) => ({ file: entry.file, name: entry.name, status: "queued" }));
 
     uploadingBatch = true;
     batchRunning = true;
@@ -1622,7 +1294,6 @@
 
     idleState.classList.add("hidden");
     progressState.classList.remove("hidden");
-    progressState.classList.add("is-active");
     renderBatchChips(batchItems);
     updateOverallBatchBar(batchItems, 0, 0);
     cancelBatchBtn.disabled = true;
@@ -1636,25 +1307,21 @@
         const entry = filesToQueue[i];
         progressLabel.textContent =
           filesToQueue.length > 1
-            ? `Bild ${i + 1}/${filesToQueue.length} wird eingereiht…`
-            : "Bild wird eingereiht…";
+            ? `Bild ${i + 1}/${filesToQueue.length} wird übergeben…`
+            : "Bild wird übergeben…";
         const uploadPct = Math.round(((i + 0.4) / filesToQueue.length) * 100);
         progressPercent.textContent = `${uploadPct}%`;
         setAnimatedBar(progressFill, uploadPct);
-        queueMeta.textContent = `${entry.name} wird an deine 1-Stunden-Sitzung übergeben…`;
 
         try {
-          const formData = new FormData();
-          formData.append("image", entry.file);
-          formData.append("prompt", promptText);
-          formData.append("steps", stepsVal);
-          formData.append("guidance", guidanceVal);
-          formData.append("session_id", session.id);
+          const fd = new FormData();
+          fd.append("image", entry.file);
+          fd.append("prompt", promptText);
+          fd.append("steps", stepsVal);
+          fd.append("guidance", guidanceVal);
+          fd.append("session_id", session.id);
 
-          const resp = await fetch(`${apiUrl}/api/edit`, {
-            method: "POST",
-            body: formData,
-          });
+          const resp = await fetch(`${apiUrl}/api/edit`, { method: "POST", body: fd });
           const payload = await parseJsonSafe(resp);
           if (!resp.ok || !payload?.job_id) {
             throw new Error(payload?.detail || "Upload fehlgeschlagen.");
@@ -1667,17 +1334,14 @@
           failedMessages.push(`${entry.name}: ${err.message || "Fehler beim Einreihen."}`);
         }
       }
-
-      if (failedMessages.length > 0) {
-        setError(failedMessages.join(" | "));
-      }
+      if (failedMessages.length > 0) setError(failedMessages.join(" | "));
     } finally {
       uploadingBatch = false;
       if (queuedCount > 0) {
         showToast(
           queuedCount > 1
-            ? `${queuedCount} Bilder eingereiht – du kannst das Fenster jetzt schließen!`
-            : "Bild eingereiht – wird im Hintergrund gerendert.",
+            ? `${queuedCount} Bilder eingereiht – Sitzung speichert 1 Std.`
+            : "Bild eingereiht – wird bearbeitet",
           "info",
         );
         startSessionPolling();
@@ -1685,7 +1349,6 @@
         checkHealth();
       } else {
         batchRunning = false;
-        progressState.classList.remove("is-active");
         progressState.classList.add("hidden");
         idleState.classList.remove("hidden");
         cancelBatchBtn.disabled = false;
@@ -1696,11 +1359,7 @@
     }
   });
 
-  /* === Temporary Chat Modal (iPhone Safari + Desktop) === */
-  function isCoarsePointer() {
-    return window.matchMedia && window.matchMedia("(pointer: coarse)").matches;
-  }
-
+  /* === Chat Modal (Apple iOS Safari + Samsung Android Chrome Optimized) === */
   function clearMobileViewportStyles() {
     chatModal.style.top = "";
     chatModal.style.left = "";
@@ -1708,13 +1367,7 @@
     chatModal.style.height = "";
     chatModal.style.bottom = "";
     chatModal.style.right = "";
-    if (chatDialog) {
-      chatDialog.style.height = "";
-      chatDialog.style.maxHeight = "";
-    }
-    if (chatComposer) {
-      chatComposer.style.paddingBottom = "";
-    }
+    if (chatComposer) chatComposer.style.paddingBottom = "";
   }
 
   function syncViewportHeight() {
@@ -1731,9 +1384,7 @@
       chatModal.style.bottom = "auto";
       chatModal.style.right = "auto";
       const keyboardOpen = window.innerHeight - vv.height > 120;
-      if (chatComposer) {
-        chatComposer.style.paddingBottom = keyboardOpen ? "8px" : "";
-      }
+      if (chatComposer) chatComposer.style.paddingBottom = keyboardOpen ? "8px" : "";
     }
     chatMessages.scrollTop = chatMessages.scrollHeight;
   }
@@ -1764,9 +1415,7 @@
     chatModal.classList.remove("hidden");
     scheduleViewportSync();
     checkHealth();
-    if (!isCoarsePointer()) {
-      chatInput.focus();
-    }
+    if (!isCoarsePointer()) chatInput.focus();
   }
 
   function closeChatModal() {
@@ -1812,13 +1461,8 @@
   });
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape") {
-      if (imageLightbox && !imageLightbox.classList.contains("hidden")) {
-        closeLightbox();
-        return;
-      }
-      if (!chatModal.classList.contains("hidden")) {
-        closeChatModal();
-      }
+      if (imageLightbox && !imageLightbox.classList.contains("hidden")) closeLightbox();
+      else if (!chatModal.classList.contains("hidden")) closeChatModal();
     }
   });
 
@@ -1832,7 +1476,6 @@
     autoResizeChatInput();
     updateChatSendState();
   });
-
   chatInput.addEventListener("keydown", (e) => {
     if (e.key === "Enter" && !e.shiftKey && !isCoarsePointer()) {
       e.preventDefault();
@@ -1857,6 +1500,7 @@
     textSpan.className = "chat-bubble-text";
     textSpan.textContent = "…";
     assistantBubble.appendChild(textSpan);
+
     let searchBadge = null;
     let thinkingBox = null;
     let thinkingSummary = null;
@@ -1865,6 +1509,7 @@
     let thinkingStartMs = 0;
     let thinkingFinalized = false;
     let assistantText = "";
+
     chatStreaming = true;
     updateChatSendState();
 
@@ -1874,11 +1519,10 @@
       thinkingBox = document.createElement("details");
       thinkingBox.className = "chat-thinking-box";
       thinkingSummary = document.createElement("summary");
-      thinkingSummary.textContent = "🧠 Denkt nach…";
+      thinkingSummary.textContent = "Denkt nach…";
       thinkingContentEl = document.createElement("div");
       thinkingContentEl.className = "chat-thinking-content";
-      thinkingBox.appendChild(thinkingSummary);
-      thinkingBox.appendChild(thinkingContentEl);
+      thinkingBox.append(thinkingSummary, thinkingContentEl);
       assistantBubble.insertBefore(thinkingBox, textSpan);
     }
 
@@ -1886,7 +1530,7 @@
       if (!thinkingBox || !thinkingSummary || thinkingFinalized) return;
       thinkingFinalized = true;
       const secs = Math.max(0.1, (Date.now() - thinkingStartMs) / 1000).toFixed(1).replace(".", ",");
-      thinkingSummary.textContent = `🧠 Gedankengang anzeigen (${secs} s)`;
+      thinkingSummary.textContent = `Gedankengang anzeigen (${secs} s)`;
     }
 
     function upsertSearchBadge(searchEvt) {
@@ -1896,15 +1540,14 @@
         assistantBubble.insertBefore(searchBadge, thinkingBox || textSpan);
       }
       searchBadge.innerHTML = "";
-      searchBadge.classList.remove("is-searching", "is-error");
+      searchBadge.classList.remove("is-error");
       const label = document.createElement("span");
       const q = searchEvt.query || "";
       if (searchEvt.status === "searching") {
-        searchBadge.classList.add("is-searching");
-        label.textContent = `🌐 Suche im Web: „${q}“…`;
+        label.textContent = `Suche im Web: „${q}“…`;
         searchBadge.appendChild(label);
       } else if (searchEvt.status === "done") {
-        label.textContent = `🌐 Im Web gesucht: „${q}“`;
+        label.textContent = `Websuche: „${q}“`;
         searchBadge.appendChild(label);
         if (Array.isArray(searchEvt.sources) && searchEvt.sources.length > 0) {
           const list = document.createElement("div");
@@ -1960,10 +1603,22 @@
           try {
             const evt = JSON.parse(payloadStr);
             if (evt.error) throw new Error(evt.error);
-            if (evt.search) {
-              upsertSearchBadge(evt.search);
+            if (evt.loading) {
+              if (evt.loading.status === "ready") {
+                hideChatLoadingBanner();
+                chatModePill.textContent = "Bereit";
+                if (!assistantText && !thinkingText) textSpan.textContent = "…";
+              } else {
+                showChatLoadingBanner(evt.loading);
+                chatModePill.textContent = "Startet…";
+                if (!assistantText && !thinkingText) {
+                  textSpan.textContent = "Modell startet – deine Antwort beginnt automatisch…";
+                }
+              }
             }
+            if (evt.search) upsertSearchBadge(evt.search);
             if (evt.reasoning) {
+              hideChatLoadingBanner();
               ensureThinkingBox();
               thinkingText += evt.reasoning;
               thinkingContentEl.textContent = thinkingText;
@@ -1971,6 +1626,7 @@
               chatMessages.scrollTop = chatMessages.scrollHeight;
             }
             if (evt.delta) {
+              hideChatLoadingBanner();
               finalizeThinkingSummary();
               assistantText += evt.delta;
               textSpan.textContent = assistantText;
@@ -1997,33 +1653,37 @@
       saveDraftState();
       setChatError(err.message || "Chat-Verbindung unterbrochen.");
     } finally {
+      hideChatLoadingBanner();
       chatStreaming = false;
       updateChatSendState();
       checkHealth();
     }
   }
 
+  /* === Lifecycle Wake-Up Listeners === */
   document.addEventListener("visibilitychange", () => {
     if (!document.hidden) {
       updateSessionTimerDisplay();
-      syncSessionFromServer({ isInitialSync: false });
+      syncSessionFromServer({ isInitialSync: !initialSessionSyncDone });
       checkHealth();
     }
   });
   window.addEventListener("pageshow", () => {
     updateSessionTimerDisplay();
-    syncSessionFromServer({ isInitialSync: false });
+    syncSessionFromServer({ isInitialSync: !initialSessionSyncDone });
+    checkHealth();
   });
   window.addEventListener("focus", () => {
     updateSessionTimerDisplay();
-    syncSessionFromServer({ isInitialSync: false });
+    syncSessionFromServer({ isInitialSync: !initialSessionSyncDone });
+  });
+  window.addEventListener("online", () => {
+    checkHealth();
+    syncSessionFromServer({ isInitialSync: !initialSessionSyncDone });
   });
 
-  initAmbientCanvas();
-  attachRippleEffects();
-  initKineticSliders();
-  initKineticButtons();
   loadOrCreateSession();
+  syncAllSliders();
   restoreDraftState();
   updateThinkingToggleUi();
   updateSubmitState();

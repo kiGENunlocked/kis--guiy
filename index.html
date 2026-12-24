@@ -5,253 +5,306 @@
   <meta charset="UTF-8" />
   <meta name="viewport"
     content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content" />
-  <title>KI Bild-Studio • Qwen-Image-Edit</title>
+  <meta name="theme-color" content="#0a0908" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="format-detection" content="telephone=no" />
+  <title>ATELIER KI • Bild- &amp; Textstudio</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap"
+  <link
+    href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Space+Grotesk:wght@500;600;700&display=swap"
     rel="stylesheet" />
   <link rel="stylesheet" href="styles.css" />
 </head>
 
 <body>
-  <canvas id="bgCanvas" class="bg-canvas" aria-hidden="true"></canvas>
-  <div class="aurora-stage" aria-hidden="true">
-    <span class="aurora-orb orb-1"></span>
-    <span class="aurora-orb orb-2"></span>
-    <span class="aurora-orb orb-3"></span>
+  <div class="atelier-backdrop" aria-hidden="true">
+    <div class="backdrop-glow glow-a"></div>
+    <div class="backdrop-glow glow-b"></div>
+    <div class="backdrop-grid"></div>
+    <div class="backdrop-vignette"></div>
   </div>
-  <div class="bg-grid" aria-hidden="true"></div>
-  <main class="container">
-    <button id="openChatTopBtn" class="chat-hero-btn" type="button">
-      <span class="chat-hero-left">
-        <span class="chat-hero-icon" aria-hidden="true">💬</span>
-        <span class="chat-hero-copy">
-          <span class="chat-hero-title">KI-Chat öffnen</span>
-          <span class="chat-hero-sub">Temporär &amp; privat direkt im Browser chatten</span>
-        </span>
-      </span>
-      <span class="chat-hero-arrow" aria-hidden="true">→</span>
-    </button>
 
+  <div class="shell">
+    <!-- Top Studio Header -->
     <header class="topbar">
       <div class="brand">
-        <div class="logo-badge">AI</div>
-        <div>
-          <h1>KI Bild-Studio</h1>
-          <p class="subtitle">Ultra-realistische Bildbearbeitung via Qwen-Image-Edit</p>
+        <div class="monogram" aria-hidden="true"><span>AK</span></div>
+        <div class="brand-copy">
+          <div class="brand-eyebrow">STUDIO EDITION</div>
+          <h1>ATELIER KI</h1>
+          <p class="subtitle">Präzise Bildbearbeitung &amp; privater KI-Dialog</p>
         </div>
       </div>
 
-      <div class="status-group">
-        <div class="load-meters" aria-label="Systemauslastung">
-          <div id="ramMeter" class="load-meter" role="progressbar" aria-label="RAM-Auslastung" aria-valuemin="0"
+      <div class="telemetry-bar">
+        <div class="meter-cluster" aria-label="Systemauslastung">
+          <div id="ramMeter" class="meter-item" role="progressbar" aria-label="RAM-Auslastung" aria-valuemin="0"
             aria-valuemax="100" aria-valuenow="0">
             <span class="meter-label">RAM</span>
             <span class="meter-track"><span id="ramBarFill" class="meter-fill"></span></span>
           </div>
-          <div id="vramMeter" class="load-meter" role="progressbar" aria-label="Render-Speicher-Auslastung"
+          <div id="vramMeter" class="meter-item" role="progressbar" aria-label="Render-Speicher-Auslastung"
             aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
             <span class="meter-label">Render-Speicher</span>
             <span class="meter-track"><span id="vramBarFill" class="meter-fill"></span></span>
           </div>
         </div>
 
-        <div class="status-actions">
+        <div class="status-controls">
           <div id="sessionBadge" class="session-pill"
-            title="Persönliche 1-Stunden-Sitzung – deine Bilder bleiben auch nach dem Schließen 1 Stunde erhalten">
-            <span class="session-icon" aria-hidden="true">🕒</span>
-            <span id="sessionTimerText">Sitzung: 60 Min</span>
+            title="Persönliche 1-Stunden-Sitzung – Bilder bleiben auch nach dem Schließen 1 Stunde erhalten">
+            <span class="session-dot" aria-hidden="true"></span>
+            <span id="sessionTimerText" class="mono">Sitzung: 60 Min</span>
             <button id="newSessionBtn" class="session-reset-btn" type="button"
               title="Neue 1-Stunden-Sitzung starten">Neu</button>
           </div>
           <div id="serverBadge" class="status-pill status-checking" role="status" aria-live="polite">
             <span class="dot"></span>
-            <span id="serverStatusText">Prüfe Server-Status…</span>
+            <span id="serverStatusText">Prüfe Server…</span>
           </div>
           <button id="refreshStatusBtn" class="icon-btn" type="button" title="Status neu prüfen"
-            aria-label="Status neu prüfen">
-            ↻
-          </button>
+            aria-label="Status neu prüfen">↻</button>
         </div>
       </div>
     </header>
 
-    <section class="workspace-grid">
-      <!-- Left: Input Controls -->
-      <article class="card">
-        <h2 class="card-title"><span class="step-pill">01</span> Bilder &amp; Anweisung</h2>
+    <!-- Full-Width Command Strip for Chat -->
+    <button id="openChatTopBtn" class="chat-launch-bar" type="button">
+      <span class="chat-launch-left">
+        <span class="chat-launch-badge mono" aria-hidden="true">KI</span>
+        <span class="chat-launch-copy">
+          <span class="chat-launch-title">KI-Chat öffnen</span>
+          <span class="chat-launch-sub">Direkter, privater Assistent • Denk- &amp; Schnellmodus • Live auf Deutsch</span>
+        </span>
+      </span>
+      <span class="chat-launch-action">
+        <span class="chat-launch-cta mono">ÖFFNEN</span>
+        <span class="chat-launch-arrow" aria-hidden="true">→</span>
+      </span>
+    </button>
+
+    <!-- Main Two-Column Atelier Workspace -->
+    <main class="workspace-grid">
+      <!-- I. Input & Direction -->
+      <section class="panel panel-input">
+        <span class="corner tl" aria-hidden="true"></span>
+        <span class="corner tr" aria-hidden="true"></span>
+        <span class="corner bl" aria-hidden="true"></span>
+        <span class="corner br" aria-hidden="true"></span>
+
+        <div class="panel-head">
+          <span class="panel-index mono">I</span>
+          <div>
+            <h2>Eingabe &amp; Regie</h2>
+            <p class="panel-sub">Bis zu 10 Bilder gleichzeitig hochladen</p>
+          </div>
+        </div>
 
         <div id="dropZone" class="drop-zone" tabindex="0" role="button" aria-label="Bis zu 10 Bilder hochladen">
           <input id="fileInput" type="file" accept="image/png,image/jpeg,image/webp" multiple hidden />
           <div id="dropPlaceholder" class="drop-placeholder">
-            <div class="upload-orb" aria-hidden="true">
-              <span class="upload-ring"></span>
-              <span class="upload-icon">⬆</span>
+            <div class="upload-frame" aria-hidden="true">
+              <span class="upload-arrow">↑</span>
             </div>
-            <p class="drop-title">Bis zu 10 Bilder hierher ziehen oder klicken</p>
-            <p class="drop-hint">PNG, JPG oder WebP • bis zu 10 Bilder gleichzeitig (max. 15 MB/Bild)</p>
+            <p class="drop-title">Fotos hier ablegen oder antippen</p>
+            <p class="drop-hint mono">PNG • JPG • WebP • max. 10 Bilder • je 15 MB</p>
           </div>
           <div id="previewWrapper" class="preview-wrapper hidden">
             <div class="selected-toolbar">
-              <span id="selectedCountBadge" class="value-tag">0 / 10 Bilder</span>
+              <span id="selectedCountBadge" class="tag mono">0 / 10</span>
               <div class="selected-toolbar-actions">
-                <button id="addMoreImagesBtn" class="secondary-btn small-btn" type="button">+ Weitere</button>
-                <button id="clearImagesBtn" class="secondary-btn small-btn danger-ghost-btn" type="button">Alle
-                  entfernen</button>
+                <button id="addMoreImagesBtn" class="btn-ghost btn-sm" type="button">+ Weitere</button>
+                <button id="clearImagesBtn" class="btn-ghost btn-sm btn-danger" type="button">Entfernen</button>
               </div>
             </div>
             <div id="selectedThumbs" class="selected-thumbs" aria-label="Ausgewählte Bilder"></div>
           </div>
         </div>
 
-        <label class="field-label" for="promptInput">Was soll an den Bildern geändert werden?</label>
-        <textarea id="promptInput" rows="4" maxlength="1000"
-          placeholder="Beispiel: Ändere die Jacke zu einer schwarzen Lederjacke und setze den Hintergrund auf einen Sonnenuntergang am Meer, Gesicht unverändert lassen."></textarea>
+        <div class="field-block">
+          <label class="field-label" for="promptInput">Bildanweisung</label>
+          <textarea id="promptInput" rows="4" maxlength="1000"
+            placeholder="Beschreibe präzise, was geändert werden soll – z. B. dunkle Lederjacke, weiches Studio-Licht, Hintergrund tauschen, Gesicht unverändert lassen."></textarea>
+        </div>
 
-        <div class="chips" aria-label="Beispiel-Befehle">
+        <div class="preset-row" aria-label="Vorlagen">
           <button type="button" class="chip"
             data-prompt="Change the outfit to a tailored black leather jacket while keeping the face and pose identical">Lederjacke</button>
           <button type="button" class="chip"
-            data-prompt="Replace the background with a sunlit tropical beach at golden hour, natural lighting on the subject">Strand-Hintergrund</button>
+            data-prompt="Replace the background with a sunlit tropical beach at golden hour, natural lighting on the subject">Goldene Stunde</button>
           <button type="button" class="chip"
             data-prompt="Change the lighting to warm cinematic studio lighting with soft shadows, keep everything else identical">Studio-Licht</button>
           <button type="button" class="chip"
-            data-prompt="Remove all background people and clutter, keep the main person completely unchanged">Hintergrund
-            aufräumen</button>
+            data-prompt="Remove all background people and clutter, keep the main person completely unchanged">Freistellen</button>
         </div>
 
-        <div class="sliders">
-          <div class="slider-row tier-fast" id="stepsRow">
-            <div class="slider-head">
+        <div class="fader-grid">
+          <div class="fader-card" id="stepsRow">
+            <div class="fader-head">
               <label for="stepsRange">Qualität (Schritte)</label>
-              <span id="stepsValue" class="value-tag tier-fast">4</span>
+              <span id="stepsValue" class="tag mono">4</span>
             </div>
-            <div class="slider-control" data-slider="steps">
-              <output id="stepsBubble" class="slider-bubble" for="stepsRange">4</output>
-              <div class="slider-rail" aria-hidden="true">
-                <div id="stepsFill" class="slider-fill"></div>
-                <div id="stepsSpark" class="slider-spark"></div>
+            <div class="fader-control">
+              <div class="fader-rail" aria-hidden="true">
+                <span id="stepsFill" class="fader-fill"></span>
               </div>
               <input id="stepsRange" type="range" min="3" max="12" step="1" value="4" />
             </div>
-            <p class="slider-hint">4 = rasend schnell (Empfohlen), höher = mehr Details</p>
+            <p class="fader-hint">4 = sehr schnell &amp; scharf • höher = mehr Feindetails</p>
           </div>
 
-          <div class="slider-row tier-fast" id="guidanceRow">
-            <div class="slider-head">
-              <label for="guidanceRange">Bearbeitungsstärke (Guidance)</label>
-              <span id="guidanceValue" class="value-tag tier-fast">1.0</span>
+          <div class="fader-card" id="guidanceRow">
+            <div class="fader-head">
+              <label for="guidanceRange">Stärke (Guidance)</label>
+              <span id="guidanceValue" class="tag mono">1.0</span>
             </div>
-            <div class="slider-control" data-slider="guidance">
-              <output id="guidanceBubble" class="slider-bubble" for="guidanceRange">1.0</output>
-              <div class="slider-rail" aria-hidden="true">
-                <div id="guidanceFill" class="slider-fill"></div>
-                <div id="guidanceSpark" class="slider-spark"></div>
+            <div class="fader-control">
+              <div class="fader-rail" aria-hidden="true">
+                <span id="guidanceFill" class="fader-fill"></span>
               </div>
               <input id="guidanceRange" type="range" min="1.0" max="2.5" step="0.1" value="1.0" />
             </div>
-            <p class="slider-hint">Niedriger = sanfter, höher = striktere Umsetzung</p>
+            <p class="fader-hint">Niedriger = natürlich • höher = striktere Umsetzung</p>
           </div>
         </div>
 
-        <button id="submitBtn" class="primary-btn" type="button" disabled>
+        <button id="submitBtn" class="btn-primary" type="button" disabled>
           Bild bearbeiten
         </button>
 
-        <p id="errorBox" class="error-box hidden" role="alert"></p>
-      </article>
+        <p id="errorBox" class="alert-box hidden" role="alert"></p>
+      </section>
 
-      <!-- Right: Live Progress & Batch Queue -->
-      <article class="card result-card">
-        <h2 class="card-title"><span class="step-pill">02</span> Live-Fortschritt</h2>
+      <!-- II. Render Monitor -->
+      <section class="panel panel-monitor">
+        <span class="corner tl" aria-hidden="true"></span>
+        <span class="corner tr" aria-hidden="true"></span>
+        <span class="corner bl" aria-hidden="true"></span>
+        <span class="corner br" aria-hidden="true"></span>
 
-        <div id="idleState" class="empty-state">
-          <div class="idle-orb" aria-hidden="true">
-            <span class="idle-orb-ring"></span>
-            <span class="idle-orb-core">✨</span>
+        <div class="panel-head">
+          <span class="panel-index mono">II</span>
+          <div>
+            <h2>Render-Monitor</h2>
+            <p class="panel-sub">Warteschlange &amp; 1-Stunden-Sitzungsschutz</p>
           </div>
-          <p>Lade links 1 bis 10 Fotos hoch und beschreibe deine gewünschte Änderung.</p>
-          <p class="empty-sub">Alle ausgewählten Bilder werden mit derselben Anweisung nacheinander bearbeitet.</p>
         </div>
 
-        <div id="progressState" class="progress-panel hidden">
+        <div id="idleState" class="monitor-idle">
+          <div class="reticle" aria-hidden="true">
+            <span class="reticle-ring"></span>
+            <span class="reticle-cross"></span>
+          </div>
+          <p class="idle-title">Bereit für den nächsten Auftrag</p>
+          <p class="idle-sub">Wähle links 1 bis 10 Fotos aus. Alle Bilder werden nacheinander bearbeitet und bleiben 1 Stunde lang abrufbar – auch nach dem Schließen des Browsers.</p>
+        </div>
+
+        <div id="progressState" class="monitor-active hidden">
           <div id="batchOverallBlock" class="batch-overall hidden">
-            <div class="batch-overall-head">
-              <span id="batchOverallLabel" class="progress-title">Bild 1 von 1</span>
-              <div class="batch-overall-right">
-                <span id="batchOverallPercent" class="value-tag">0%</span>
-                <button id="cancelBatchBtn" class="secondary-btn small-btn danger-ghost-btn"
-                  type="button">Abbrechen</button>
+            <div class="progress-head">
+              <span id="batchOverallLabel" class="progress-title">Stapel 1 von 1</span>
+              <div class="batch-head-actions">
+                <span id="batchOverallPercent" class="tag mono">0%</span>
+                <button id="cancelBatchBtn" class="btn-ghost btn-sm btn-danger" type="button">Abbrechen</button>
               </div>
             </div>
-            <div class="progress-track batch-track">
-              <div id="batchProgressFill" class="progress-fill batch-progress-fill"></div>
+            <div class="progress-track thin">
+              <div id="batchProgressFill" class="progress-fill gold-fill"></div>
             </div>
           </div>
 
-          <div class="progress-header">
-            <div class="progress-title-wrap">
-              <span class="render-wave" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
-              <span id="progressLabel" class="progress-title">Wird vorbereitet…</span>
+          <div class="active-job-box">
+            <div class="progress-head">
+              <div class="progress-label-wrap">
+                <span class="pulse-bar" aria-hidden="true"><i></i><i></i><i></i></span>
+                <span id="progressLabel" class="progress-title">Wird vorbereitet…</span>
+              </div>
+              <span id="progressPercent" class="tag mono">0%</span>
             </div>
-            <span id="progressPercent" class="value-tag">0%</span>
+            <div class="progress-track">
+              <div id="progressFill" class="progress-fill"></div>
+            </div>
+            <p id="queueMeta" class="queue-meta">Du kannst die Seite jederzeit verlassen – deine Sitzung speichert den Stand 60 Minuten lang.</p>
           </div>
-          <div class="progress-track">
-            <div id="progressFill" class="progress-fill"></div>
-          </div>
-          <p id="queueMeta" class="queue-meta">Du kannst das Fenster schließen oder wechseln – deine Bilder bleiben 1 Stunde in deiner Sitzung.</p>
 
           <div id="batchQueueList" class="batch-queue-list hidden" aria-label="Stapel-Status"></div>
         </div>
-      </article>
-    </section>
 
-    <section id="resultsSection" class="card results-section hidden" aria-live="polite">
-      <div class="results-header">
-        <div class="results-title-group">
-          <h2 class="card-title results-heading"><span class="step-pill">03</span> Fertige Bilder</h2>
-          <span id="resultsCountBadge" class="value-tag">0 fertig</span>
+        <div class="monitor-footnotes">
+          <div class="footnote-item">
+            <span class="fn-key mono">01</span>
+            <span class="fn-val">Vorher/Nachher-Regler auf jedem Ergebnisbild</span>
+          </div>
+          <div class="footnote-item">
+            <span class="fn-key mono">02</span>
+            <span class="fn-val">Sitzung bleibt 60 Min automatisch erhalten</span>
+          </div>
+          <div class="footnote-item">
+            <span class="fn-key mono">03</span>
+            <span class="fn-val">Optimiert für Samsung, iPhone &amp; Desktop</span>
+          </div>
         </div>
-        <div class="results-header-actions">
-          <button id="downloadAllBtn" class="primary-btn small-action-btn hidden" type="button">Alle
-            herunterladen</button>
-          <button id="clearResultsBtn" class="secondary-btn small-btn" type="button">Galerie leeren</button>
+      </section>
+    </main>
+
+    <!-- III. Results Gallery -->
+    <section id="resultsSection" class="panel results-section hidden" aria-live="polite">
+      <span class="corner tl" aria-hidden="true"></span>
+      <span class="corner tr" aria-hidden="true"></span>
+      <span class="corner bl" aria-hidden="true"></span>
+      <span class="corner br" aria-hidden="true"></span>
+
+      <div class="results-header">
+        <div class="panel-head compact">
+          <span class="panel-index mono">III</span>
+          <div>
+            <h2>Fertige Aufnahmen</h2>
+            <p class="panel-sub">Ziehe den Regler direkt im Bild für Vorher / Nachher</p>
+          </div>
+          <span id="resultsCountBadge" class="tag mono">0 fertig</span>
+        </div>
+        <div class="results-actions">
+          <button id="downloadAllBtn" class="btn-primary btn-sm-primary hidden" type="button">Alle laden</button>
+          <button id="clearResultsBtn" class="btn-ghost btn-sm" type="button">Galerie leeren</button>
         </div>
       </div>
+
       <div id="resultsGrid" class="results-grid"></div>
     </section>
 
     <footer class="footer">
-      <span id="footerInfo">KI Bild-Studio</span>
+      <span id="footerInfo" class="mono">ATELIER KI • Bereit</span>
     </footer>
-  </main>
+  </div>
 
-  <!-- Temporary Chat Modal -->
+  <!-- Private Chat Modal -->
   <div id="chatModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="chatModalTitle">
-    <div id="chatDialog" class="chat-modal">
-      <header class="chat-modal-header">
+    <div id="chatDialog" class="chat-dialog">
+      <header class="chat-header">
         <div class="chat-header-top">
-          <div class="chat-title-wrap">
+          <div class="chat-title-block">
+            <span class="chat-brand-dot" aria-hidden="true"></span>
             <h2 id="chatModalTitle">KI-Chat</h2>
           </div>
-
           <div class="chat-header-actions">
-            <button id="clearChatBtn" class="secondary-btn small-btn" type="button">Leeren</button>
-            <button id="closeChatBtn" class="icon-btn small-icon-btn" type="button"
-              aria-label="Chat schließen">✕</button>
+            <button id="clearChatBtn" class="btn-ghost btn-sm" type="button">Leeren</button>
+            <button id="closeChatBtn" class="icon-btn chat-close-btn" type="button" aria-label="Chat schließen">✕</button>
           </div>
         </div>
 
-        <div class="chat-status-strip" aria-label="Chat-Status und Auslastung">
+        <div class="chat-status-strip" aria-label="Modus und Auslastung">
           <button id="chatThinkingBtn" class="mode-toggle-pill is-thinking" type="button" aria-pressed="true"
-            title="Denk-Modus aktiv: KI denkt vor der Antwort nach. Klicken für Schnellmodus.">🧠 Denk-Modus</button>
-          <span id="chatModePill" class="load-pill">Lädt…</span>
-          <div id="chatRamMeter" class="load-meter compact" role="progressbar" aria-label="RAM-Auslastung"
+            title="Denk-Modus aktiv: KI denkt vor der Antwort nach. Klicken für Schnellmodus.">Denk-Modus</button>
+          <span id="chatModePill" class="mode-pill">Lädt…</span>
+          <div id="chatRamMeter" class="meter-item compact" role="progressbar" aria-label="RAM-Auslastung"
             aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
             <span class="meter-label">RAM</span>
             <span class="meter-track"><span id="chatRamBarFill" class="meter-fill"></span></span>
           </div>
-          <div id="chatVramMeter" class="load-meter compact" role="progressbar" aria-label="Render-Speicher-Auslastung"
+          <div id="chatVramMeter" class="meter-item compact" role="progressbar" aria-label="Render-Speicher-Auslastung"
             aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
             <span class="meter-label">Render-Speicher</span>
             <span class="meter-track"><span id="chatVramBarFill" class="meter-fill"></span></span>
@@ -259,20 +312,39 @@
         </div>
       </header>
 
-      <div id="chatMessages" class="chat-messages">
-        <div class="chat-welcome">
-          <p><strong>Temporärer Chat gestartet.</strong></p>
-          <p>Bleibt für deine 1-Stunden-Sitzung lokal in deinem Browser und wird danach automatisch gelöscht.</p>
+      <!-- Live On-Demand Model Startup Banner -->
+      <div id="chatLoadingBanner" class="chat-loading-banner hidden" role="status" aria-live="polite">
+        <div class="loading-banner-top">
+          <div class="loading-title-wrap">
+            <span class="loading-signal" aria-hidden="true"></span>
+            <strong id="chatLoadingTitle">Achtung: Chat-Modell startet</strong>
+          </div>
+          <span id="chatLoadingPct" class="tag mono">0%</span>
+        </div>
+        <div class="loading-progress-track">
+          <div id="chatLoadingFill" class="loading-progress-fill"></div>
+        </div>
+        <div class="loading-meta-row">
+          <span id="chatLoadingTimer" class="mono">noch ca. 3:05 Min • 0:00</span>
+          <span class="loading-hint">Antwort startet automatisch sobald bereit</span>
         </div>
       </div>
 
-      <p id="chatErrorBox" class="error-box chat-error hidden" role="alert"></p>
+      <div id="chatMessages" class="chat-messages">
+        <div class="chat-welcome">
+          <div class="welcome-rule" aria-hidden="true"></div>
+          <p class="welcome-title">Privater KI-Chat</p>
+          <p class="welcome-sub">Bleibt für deine 1-Stunden-Sitzung im Browser gespeichert. Beim ersten Absenden wird das Sprachmodell automatisch gestartet – mit Live-Timer und Fortschrittsbalken.</p>
+        </div>
+      </div>
+
+      <p id="chatErrorBox" class="alert-box chat-error hidden" role="alert"></p>
 
       <div class="chat-composer">
-        <textarea id="chatInput" rows="1" maxlength="4000" placeholder="Nachricht schreiben…"></textarea>
-        <button id="sendChatBtn" class="primary-btn chat-send-btn" type="button" aria-label="Senden">
+        <textarea id="chatInput" rows="1" maxlength="4000" placeholder="Nachricht auf Deutsch eingeben…"></textarea>
+        <button id="sendChatBtn" class="btn-primary chat-send-btn" type="button" aria-label="Senden">
           <span class="send-label">Senden</span>
-          <span class="send-icon" aria-hidden="true">➤</span>
+          <span class="send-icon" aria-hidden="true">→</span>
         </button>
       </div>
     </div>
